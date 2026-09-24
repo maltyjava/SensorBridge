@@ -1,0 +1,34 @@
+# User's local configuration — contains MQTT credentials
+config.py
+
+# PyInstaller build artifacts
+build/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.venv/
+venv/
+
+# Logs
+*.log
+*.log.[0-9]*
+
+# LibreHardwareMonitor runtime state — regenerated at runtime
+LibreHardwareMonitor/LibreHardwareMonitor.config
+LibreHardwareMonitor/LibreHardwareMonitorLog-*.csv
+LibreHardwareMonitor/*.pdb
+
+# DisplayConfig ID cache — machine-specific
+dc_display_ids.json
+src/dc_display_ids.json
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
