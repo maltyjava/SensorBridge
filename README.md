@@ -121,9 +121,12 @@ Features get start/stop, restart-on-settings-change, serialized commands (`RunCo
 
 ### Releasing
 
-Bump nothing by hand: push a tag and GitHub Actions builds, tests, packages (Velopack) and publishes the release; installed copies update themselves.
+Bump nothing by hand; installed copies update themselves from GitHub Releases. Either:
 
-```
-git tag v2.0.1
-git push origin v2.0.1
-```
+- **GitHub Actions**: push a tag and the release workflow builds, tests, packages (Velopack) and publishes it.
+  ```
+  git tag v2.0.1
+  git push origin v2.0.1
+  ```
+- **From this PC** (same output, no Actions minutes needed): `./scripts/release.ps1 -Version 2.0.1`
+  Needs the .NET 10 SDK, the Velopack CLI (`dotnet tool install -g vpk`) and the GitHub CLI (`gh auth login`).
