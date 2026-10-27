@@ -144,5 +144,8 @@ public class HomeAssistantCompatibilityTests
     }
 
     [Fact]
+    public void Commands_use_qos_1() => Assert.Equal(1, (int)Config("cooler")["qos"]!);
+
+    [Fact]
     public void Slug_matches_legacy() => Assert.Equal("tv_room", Discovery.Slug("TV Room"));
 }

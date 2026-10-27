@@ -426,7 +426,7 @@ public sealed class CoolerSettings : FeatureSettings
     [Setting("Turn off when the PC sleeps", Order = 12)]
     public bool TurnOffOnSleep { get; set; }
 
-    [Setting("Restore after the PC wakes", Order = 13, Description = "Returns the cooler to the state it was in before sleep.")]
+    [Setting("Restore after the PC wakes", Order = 13, Description = "Returns the cooler to the state it was in before sleep. If it was switched off less than 30 seconds before sleeping (e.g. by a Home Assistant sleep script), it returns to the state before that. A command received after waking always wins.")]
     public bool RestoreAfterResume { get; set; } = true;
 }
 

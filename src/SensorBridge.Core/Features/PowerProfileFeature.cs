@@ -63,7 +63,6 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
             Log.LogError("Windows refused power mode {Name} ({Guid})", name, guid);
             return;
         }
-        Log.LogInformation("Power mode → {Name}", profile.Name);
         // Windows takes a moment to report the new overlay.
         _override = profile.Name;
         _overrideUntil = DateTime.UtcNow.AddSeconds(5);

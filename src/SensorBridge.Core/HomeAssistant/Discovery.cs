@@ -38,6 +38,8 @@ public static class Discovery
             ["device"] = device,
             ["origin"] = origin,
             ["availability"] = new JsonArray(new JsonObject { ["topic"] = AvailabilityTopic(s) }),
+            // Commands at QoS 1 can be held by the broker while SensorBridge reconnects (e.g. right after waking).
+            ["qos"] = 1,
         };
         e.WriteConfig(config, suffix => StateTopic(s, suffix));
         return config;

@@ -102,7 +102,6 @@ public sealed partial class DisplayFeature(
         {
             _override = entry.Name;
             _overrideUntil = DateTime.UtcNow.AddSeconds(Settings.SwitchSettleSeconds);
-            Log.LogInformation("Active display → {Display}", entry.Name);
             if (!string.IsNullOrWhiteSpace(entry.AudioSink))
             {
                 var sink = entry.AudioSink;

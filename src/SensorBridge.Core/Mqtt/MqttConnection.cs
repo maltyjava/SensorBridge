@@ -243,10 +243,14 @@ public sealed partial class MqttConnection : ObservableObject
 
     private MqttClientOptions BuildOptions(MqttSettings s)
     {
+        // MQTT 5: keep the session for 2 minutes so commands sent while we reconnect (e.g. just after the PC
+        // wakes) are delivered instead of dropped. Short enough that nothing stale arrives after a long sleep.
+        // MQTT 3.1.1 has no session expiry, so it keeps a clean session.
+        var persistent = s.Protocol == MqttProtocol.V500;
         var builder = new MqttClientOptionsBuilder()
             .WithTcpServer(s.Host.Trim(), s.Port)
             .WithClientId(s.EffectiveClientId)
-            .WithCleanSession(true)
+            .WithCleanSession(!persistent)
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(30))
             .WithTimeout(TimeSpan.FromSeconds(10))
             .WithProtocolVersion(s.Protocol == MqttProtocol.V500 ? MqttProtocolVersion.V500 : MqttProtocolVersion.V311)
@@ -254,6 +258,9 @@ public sealed partial class MqttConnection : ObservableObject
             .WithWillPayload("offline")
             .WithWillRetain(true)
             .WithWillQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce);
+
+        if (persistent)
+            builder.WithSessionExpiryInterval(120);
 
         if (!string.IsNullOrEmpty(s.Username))
             builder.WithCredentials(s.Username, s.Password);

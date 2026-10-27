@@ -48,6 +48,35 @@ public class FanCurveTests
     public void Rejects_invalid_curves(string text) => Assert.False(FanCurve.TryParse(text, out _, out _));
 }
 
+public class SleepRestoreTests
+{
+    private static readonly DateTime Sleep = new(2026, 10, 27, 18, 38, 11, DateTimeKind.Utc);
+    private static readonly CoolerSnapshot On = new(true, "Quiet", 30);
+    private static readonly CoolerSnapshot Off = new(false, "Quiet", 30);
+
+    [Fact]
+    public void Off_just_before_sleep_counts_as_going_to_sleep() =>
+        Assert.Equal(On, SleepRestore.StateBeforeSleep(Off, On, Sleep.AddSeconds(-7), Sleep));
+
+    [Fact]
+    public void Off_long_before_sleep_is_respected() =>
+        Assert.Equal(Off, SleepRestore.StateBeforeSleep(Off, On, Sleep.AddMinutes(-5), Sleep));
+
+    [Fact]
+    public void Running_cooler_is_restored_as_is() =>
+        Assert.Equal(On, SleepRestore.StateBeforeSleep(On, null, null, Sleep));
+
+    [Fact]
+    public void A_command_after_waking_wins_over_the_restore()
+    {
+        var woke = Sleep.AddMinutes(1);
+        Assert.False(SleepRestore.ShouldRestore(true, woke, woke.AddSeconds(2)));
+        Assert.True(SleepRestore.ShouldRestore(true, woke, Sleep.AddSeconds(-7)));
+        Assert.True(SleepRestore.ShouldRestore(true, woke, null));
+        Assert.False(SleepRestore.ShouldRestore(false, woke, null));
+    }
+}
+
 public class LlanoProtocolTests
 {
     [Fact]
