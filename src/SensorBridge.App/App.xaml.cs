@@ -46,6 +46,7 @@ public partial class App : Application
         _services = ConfigureServices();
         _log = _services.GetRequiredService<ILogger<App>>();
         _log.LogInformation("SensorBridge {Version} starting (elevated: {Elevated}, data: {Data})", AppInfo.Version, Native.IsElevated, AppPaths.DataDirectory);
+        if (Elevation.LastError is { } elevationError) _log.LogWarning("{Error}", elevationError);
 
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) => _log.LogCritical(args.ExceptionObject as Exception, "Unhandled exception");
