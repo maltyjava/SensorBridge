@@ -17,7 +17,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 
+# Native tools report failure through exit codes; their stderr output is not an error by itself.
 function Run([string]$exe, [string[]]$arguments) {
+    $ErrorActionPreference = 'Continue'
     & $exe @arguments
     if ($LASTEXITCODE -ne 0) { throw "$exe $($arguments -join ' ') failed with exit code $LASTEXITCODE" }
 }
@@ -31,8 +33,10 @@ Run dotnet @('publish', 'src/SensorBridge.App', '-c', 'Release', '-r', 'win-x64'
 
 # The previous release's package lets Velopack build a small delta update.
 New-Item -ItemType Directory releases | Out-Null
+$ErrorActionPreference = 'Continue'
 & gh release download --pattern '*-full.nupkg' --pattern 'releases.win.json' --pattern 'assets.win.json' --pattern 'RELEASES' --dir releases 2>$null
 if ($LASTEXITCODE -ne 0) { Write-Host 'No previous release found; building a full package only.' }
+$ErrorActionPreference = 'Stop'
 
 Run vpk @('pack', '--packId', 'SensorBridge', '--packVersion', $Version, '--packDir', 'publish', '--mainExe', 'SensorBridge.exe',
     '--packTitle', 'SensorBridge', '--packAuthors', 'Nalin Mahi', '--icon', 'assets/icon.ico', '--outputDir', 'releases')
