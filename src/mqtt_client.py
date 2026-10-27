@@ -76,17 +76,24 @@ class MQTTClient:
         self.connected = False
         log.warning("MQTT disconnected: %s — will auto-reconnect", reason_code)
 
+    # Topics where a retained message replay would fire a destructive one-shot
+    # action every time the bridge reconnects.  Any retained payload on these
+    # topics is always stale and must be dropped — see the hibernate incident.
+    # Retained messages on other command topics (e.g. control/cooler/preset/set)
+    # are allowed through: they are useful for restoring state at boot.
+    _DESTRUCTIVE_CMD_SUFFIXES = (
+        "/control/pc_sleep/cmd",
+        "/control/pc_hibernate/cmd",
+        "/control/pc_restart/cmd",
+        "/control/pc_shutdown/cmd",
+    )
+
     def _on_message(self, client, userdata, msg):
         topic   = msg.topic
         payload = msg.payload.decode(errors="replace")
 
-        # Home Assistant never publishes commands as retained.  A retained
-        # payload on a /set or /cmd topic is stale — usually left behind by
-        # manual testing or a broker restart during a QoS 1 delivery — and
-        # replaying it would fire destructive actions (e.g. PC hibernate)
-        # every time the bridge reconnects.  Drop it silently.
-        if msg.retain and ("/control/" in topic and (topic.endswith("/set") or topic.endswith("/cmd"))):
-            log.warning("Discarding retained message on command topic %s (payload=%r)", topic, payload)
+        if msg.retain and any(topic.endswith(sfx) for sfx in self._DESTRUCTIVE_CMD_SUFFIXES):
+            log.warning("Discarding retained PC-power message on %s (payload=%r)", topic, payload)
             return
 
         cb = self._subscriptions.get(topic)

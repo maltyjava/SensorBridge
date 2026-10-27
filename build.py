@@ -56,7 +56,7 @@ def run_pyinstaller():
 
 def main():
     print("SensorBridge build")
-    print("──────────────────")
+    print("------------------")
     regenerate_icon()
     clean()
     run_pyinstaller()
