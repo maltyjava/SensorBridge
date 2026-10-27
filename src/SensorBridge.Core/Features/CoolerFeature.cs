@@ -1,0 +1,335 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.Extensions.Logging;
+using SensorBridge.Core.Cooling;
+using SensorBridge.Core.Hardware;
+using SensorBridge.Core.HomeAssistant;
+using SensorBridge.Core.Settings;
+
+namespace SensorBridge.Core.Features;
+
+/// <summary>
+/// Llano V12 Ultra laptop cooler: on/off, manual speed and temperature-driven presets (one per fan curve).
+/// The last state is remembered between runs and restored at startup and after the PC wakes.
+/// </summary>
+public sealed partial class CoolerFeature(FeatureContext context, HardwareMonitor monitor) : FeatureBase<CoolerSettings>(context)
+{
+    public const string Manual = "Manual";
+
+    private CoolerDevice? _device;
+    private IDisposable? _lease;
+    private readonly Queue<double> _temperatures = new();
+    private int _lastManualSpeed = 30;
+    private int _lastNonZeroSpeed;
+    private (bool IsOn, string Preset, int Speed)? _beforeSleep;
+    private int _missingTemperatureTicks;
+
+    public override string Id => "cooler";
+    public override string DisplayName => "Laptop cooler";
+    public override string Description => "Llano V12 Ultra USB cooler: on/off, speed, and presets that follow the CPU temperature.";
+    public override string Icon => "WeatherSnowflake24";
+
+    [ObservableProperty] public partial bool IsOn { get; private set; }
+    [ObservableProperty] public partial int Speed { get; private set; }
+    [ObservableProperty] public partial string Preset { get; private set; } = Manual;
+    [ObservableProperty] public partial double? Temperature { get; private set; }
+    [ObservableProperty] public partial bool IsConnected { get; private set; }
+    [ObservableProperty] public partial IReadOnlyList<string> PresetNames { get; private set; } = [Manual];
+
+    protected override CoolerSettings SelectSettings(AppSettings s) => s.Cooler;
+
+    protected override async Task OnStartAsync(CancellationToken ct)
+    {
+        var s = Settings;
+        if (!HexId.TryParse(s.VendorId, out var vid) || !HexId.TryParse(s.ProductId, out var pid))
+            throw new InvalidOperationException("Cooler vendor/product ID is not valid hex.");
+
+        PresetNames = [Manual, .. s.Curves.Select(c => c.Name)];
+        _lastManualSpeed = Context.Runtime.Read(r => r.Cooler.HasValue ? r.Cooler.ManualSpeed : s.DefaultManualSpeed);
+        _device = new CoolerDevice(vid, pid, Log);
+        _lease = monitor.Acquire();
+        Context.Power.Suspending += OnSuspending;
+        Context.Power.Resumed += OnResumed;
+
+        await RunCommandAsync("Cooler startup", ApplyStartupAsync);
+        RunEvery(() => TimeSpan.FromSeconds(Settings.CurveIntervalSeconds), _ => RunSilentlyAsync(TickAsync), "Cooler loop");
+    }
+
+    protected override Task OnStopAsync()
+    {
+        Context.Power.Suspending -= OnSuspending;
+        Context.Power.Resumed -= OnResumed;
+        _lease?.Dispose();
+        _lease = null;
+        _device?.Dispose();
+        _device = null;
+        return Task.CompletedTask;
+    }
+
+    // ── Commands (from Home Assistant, the dashboard or the tray) ─────────────
+
+    public Task SetPowerAsync(bool on) => RunCommandAsync($"Cooler → {(on ? "on" : "off")}", () => on ? TurnOnAsync() : TurnOffAsync());
+
+    public Task SetSpeedAsync(int percent) => RunCommandAsync($"Cooler speed → {percent}%", async () =>
+    {
+        Preset = Manual;
+        if (percent <= 0)
+        {
+            await TurnOffAsync();
+            return;
+        }
+        _lastManualSpeed = Math.Clamp(percent, 1, 100);
+        WriteSpeed(_lastManualSpeed);
+        Remember();
+        PublishState(immediate: true);
+    });
+
+    public Task SetPresetAsync(string preset) => RunCommandAsync($"Cooler preset → {preset}", () => ApplyPresetAsync(preset));
+
+    private Task ApplyPresetAsync(string preset)
+    {
+        if (preset.Equals(Manual, StringComparison.OrdinalIgnoreCase))
+        {
+            Preset = Manual;
+        }
+        else if (Curve(preset) is { } curve)
+        {
+            Preset = Settings.Curves.First(c => c.Name.Equals(preset, StringComparison.OrdinalIgnoreCase)).Name;
+            _temperatures.Clear();
+            var temp = ReadTemperature();
+            WriteSpeed(Math.Max(1, curve.Evaluate(temp ?? curve.Points[0].Temperature, Settings.InterpolateCurve)));
+        }
+        else
+        {
+            Log.LogWarning("Unknown cooler preset {Preset}", preset);
+            return Task.CompletedTask;
+        }
+        Remember();
+        PublishState(immediate: true);
+        return Task.CompletedTask;
+    }
+
+    private Task TurnOnAsync()
+    {
+        if (Preset != Manual && Curve(Preset) is not null) return ApplyPresetAsync(Preset);
+        WriteSpeed(_lastManualSpeed > 0 ? _lastManualSpeed : Settings.DefaultManualSpeed);
+        Remember();
+        PublishState(immediate: true);
+        return Task.CompletedTask;
+    }
+
+    private Task TurnOffAsync()
+    {
+        // Sending OFF to a cooler that is already off puts the Llano firmware in a half-on state
+        // (fan running, lights off), so only send it when the device says it is on.
+        var status = _device?.Poll();
+        if (status is { IsOn: false })
+            Log.LogInformation("Cooler is already off; not sending OFF");
+        else if (_device?.Send(LlanoProtocol.Off) != true)
+            Log.LogWarning("Cooler OFF command failed");
+        IsOn = false;
+        Speed = 0;
+        Remember();
+        PublishState(immediate: true);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>ON followed by the speed, as the firmware expects. Repeated ON is harmless.</summary>
+    private void WriteSpeed(int percent)
+    {
+        if (percent <= 0)
+        {
+            _ = TurnOffAsync();
+            return;
+        }
+        if (_device is null || !_device.Send(LlanoProtocol.On))
+        {
+            Log.LogWarning("Cooler not reachable; could not set {Speed}%", percent);
+            IsConnected = false;
+            return;
+        }
+        Thread.Sleep(50);
+        _device.Send(LlanoProtocol.Speed(percent));
+        IsConnected = true;
+        IsOn = true;
+        Speed = percent;
+        _lastNonZeroSpeed = percent;
+    }
+
+    // ── Background loop ───────────────────────────────────────────────────────
+
+    private Task TickAsync()
+    {
+        var status = _device?.Poll();
+        IsConnected = status is not null;
+        if (status is { } s)
+        {
+            if (IsOn && !s.IsOn)
+            {
+                Log.LogInformation("Cooler was switched off on the device");
+                IsOn = false;
+                Speed = 0;
+                Remember();
+            }
+            else if (!IsOn && s.IsOn)
+            {
+                Log.LogInformation("Cooler was switched on on the device");
+                IsOn = true;
+                Speed = s.Speed;
+                Remember();
+            }
+            else if (IsOn && Preset == Manual && s.Speed > 0)
+            {
+                Speed = s.Speed;
+            }
+        }
+
+        var temp = ReadTemperature();
+        Temperature = temp;
+        if (IsOn && Preset != Manual && Curve(Preset) is { } curve)
+        {
+            if (temp is null)
+            {
+                if (_missingTemperatureTicks++ % 20 == 0)
+                    Log.LogWarning("Cooler curve paused: no CPU temperature (is SensorBridge running as administrator?)");
+            }
+            else
+            {
+                _missingTemperatureTicks = 0;
+                _temperatures.Enqueue(temp.Value);
+                while (_temperatures.Count > Math.Max(1, Settings.TemperatureSamples)) _temperatures.Dequeue();
+                var average = _temperatures.Average();
+                var next = curve.NextSpeed(Speed, average, Settings.HysteresisCelsius, Settings.InterpolateCurve);
+                if (next != Speed)
+                {
+                    Log.LogInformation("Cooler curve ({Preset}): {Temp:0.0}°C → {Speed}%", Preset, average, next);
+                    WriteSpeed(next);
+                }
+            }
+        }
+        PublishState();
+        return Task.CompletedTask;
+    }
+
+    private double? ReadTemperature()
+    {
+        var snap = monitor.Latest;
+        var package = snap.CpuValue("package_temp");
+        var coreMax = snap.CpuValue("core_temp_max");
+        return Settings.TemperatureSource switch
+        {
+            CoolerTemperatureSource.CpuCoreMax => coreMax ?? package,
+            CoolerTemperatureSource.Hottest => new[] { package, coreMax, snap.GpuValue("gpu_temp") }.Max(),
+            _ => package ?? coreMax,
+        };
+    }
+
+    private FanCurve? Curve(string name)
+    {
+        var entry = Settings.Curves.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return entry is not null && FanCurve.TryParse(entry.Points, out var curve, out _) ? curve : null;
+    }
+
+    // ── Startup, sleep and memory ─────────────────────────────────────────────
+
+    private async Task ApplyStartupAsync()
+    {
+        var s = Settings;
+        var memory = Context.Runtime.Read(r => r.Cooler);
+        var status = _device?.Poll();
+        IsConnected = status is not null;
+        if (status is { } device)
+        {
+            IsOn = device.IsOn;
+            Speed = device.IsOn ? device.Speed : 0;
+            if (device.IsOn && device.Speed > 0) _lastNonZeroSpeed = device.Speed;
+        }
+
+        switch (s.StartupBehavior)
+        {
+            case CoolerStartup.RestoreLast when memory.HasValue:
+                Preset = memory.Preset;
+                _lastManualSpeed = Math.Max(1, memory.ManualSpeed);
+                if (memory.IsOn) await TurnOnAsync();
+                else if (IsOn) await TurnOffAsync();
+                break;
+            case CoolerStartup.TurnOff:
+                if (IsOn) await TurnOffAsync();
+                break;
+            case CoolerStartup.StartPreset:
+                await ApplyPresetAsync(s.StartupPreset);
+                break;
+        }
+        Log.LogInformation("Cooler ready: {State}, preset {Preset}, {Speed}%", IsOn ? "on" : "off", Preset, Speed);
+        PublishState(immediate: true);
+    }
+
+    private void OnSuspending()
+    {
+        _beforeSleep = (IsOn, Preset, _lastManualSpeed);
+        if (Settings.TurnOffOnSleep && IsOn)
+        {
+            if (_device?.Poll() is not { IsOn: false }) _device?.Send(LlanoProtocol.Off);
+        }
+        _device?.Reset();
+    }
+
+    private void OnResumed() => _ = Task.Run(async () =>
+    {
+        await Task.Delay(TimeSpan.FromSeconds(3)); // give USB time to re-enumerate
+        await RunCommandAsync("Cooler resume", async () =>
+        {
+            _device?.Reset();
+            var status = _device?.Poll();
+            IsConnected = status is not null;
+            if (status is { } s)
+            {
+                IsOn = s.IsOn;
+                Speed = s.IsOn ? s.Speed : 0;
+            }
+            if (Settings.RestoreAfterResume && _beforeSleep is { } before)
+            {
+                Preset = before.Preset;
+                _lastManualSpeed = before.Speed;
+                if (before.IsOn) await TurnOnAsync();
+                else if (IsOn) await TurnOffAsync();
+            }
+            Log.LogInformation("Cooler after resume: {State}, preset {Preset}", IsOn ? "on" : "off", Preset);
+            PublishState(immediate: true);
+        });
+    });
+
+    private void Remember() => Context.Runtime.Update(r =>
+    {
+        r.Cooler.HasValue = true;
+        r.Cooler.IsOn = IsOn;
+        r.Cooler.Preset = Preset;
+        r.Cooler.ManualSpeed = _lastManualSpeed;
+    });
+
+    private void PublishState(bool immediate = false)
+    {
+        Publish("control/cooler/state", IsOn, immediate);
+        // While off, report the last speed so the Home Assistant slider keeps its position.
+        var reported = IsOn ? Speed : _lastNonZeroSpeed > 0 ? _lastNonZeroSpeed : Speed;
+        Publish("control/cooler/speed/state", reported.ToString(), immediate);
+        Publish("control/cooler/preset/state", Preset, immediate);
+    }
+
+    protected override IEnumerable<Entity> BuildEntities()
+    {
+        yield return new FanEntity("cooler", "Laptop Cooler")
+        {
+            CommandTopic = "control/cooler/set",
+            StateTopic = "control/cooler/state",
+            PercentageCommandTopic = "control/cooler/speed/set",
+            PercentageStateTopic = "control/cooler/speed/state",
+            PresetCommandTopic = "control/cooler/preset/set",
+            PresetStateTopic = "control/cooler/preset/state",
+            PresetModes = [Manual, .. Settings.Curves.Select(c => c.Name)],
+            OnPower = SetPowerAsync,
+            OnPercentage = SetSpeedAsync,
+            OnPreset = SetPresetAsync,
+            Icon = "mdi:fan",
+        };
+    }
+}

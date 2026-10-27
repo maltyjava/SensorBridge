@@ -1,0 +1,47 @@
+name: Release
+
+# Push a tag like v2.1.0 to build, package and publish a release.
+# Installed copies of SensorBridge pick it up through their automatic update check.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version from tag
+        shell: pwsh
+        run: '"VERSION=$("${{ github.ref_name }}".TrimStart("v"))" >> $env:GITHUB_ENV'
+
+      - name: Test
+        run: dotnet test SensorBridge.slnx -c Release
+
+      - name: Publish
+        run: dotnet publish src/SensorBridge.App -c Release -r win-x64 --self-contained true -o publish -p:Version=${{ env.VERSION }}
+
+      - name: Install Velopack CLI
+        run: dotnet tool install -g vpk --version 1.2.161
+
+      - name: Download previous release (for delta updates)
+        continue-on-error: true
+        run: vpk download github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} --outputDir releases
+
+      - name: Package
+        run: >
+          vpk pack --packId SensorBridge --packVersion ${{ env.VERSION }} --packDir publish --mainExe SensorBridge.exe
+          --packTitle SensorBridge --packAuthors "Nalin Mahi" --icon assets/icon.ico --outputDir releases
+
+      - name: Upload to GitHub Releases
+        run: >
+          vpk upload github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }}
+          --outputDir releases --publish --releaseName "SensorBridge ${{ env.VERSION }}" --tag ${{ github.ref_name }}

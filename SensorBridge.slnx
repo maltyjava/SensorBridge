@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SensorBridge.App/SensorBridge.App.csproj" />
+    <Project Path="src/SensorBridge.Core/SensorBridge.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SensorBridge.Tests/SensorBridge.Tests.csproj" />
+  </Folder>
+</Solution>

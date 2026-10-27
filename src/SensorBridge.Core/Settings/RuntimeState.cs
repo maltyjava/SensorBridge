@@ -1,0 +1,56 @@
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+
+namespace SensorBridge.Core.Settings;
+
+/// <summary>Things SensorBridge remembers between runs that are not user settings.</summary>
+public sealed class RuntimeState
+{
+    public CoolerMemory Cooler { get; set; } = new();
+
+    /// <summary>Discovery topics published last run, so removed entities can be cleaned up in Home Assistant.</summary>
+    public List<string> PublishedDiscoveryTopics { get; set; } = [];
+}
+
+public sealed class CoolerMemory
+{
+    public bool HasValue { get; set; }
+    public bool IsOn { get; set; }
+    public string Preset { get; set; } = "Manual";
+    public int ManualSpeed { get; set; } = 30;
+}
+
+public sealed class RuntimeStateStore(ILogger<RuntimeStateStore> log)
+{
+    private readonly object _gate = new();
+    private RuntimeState _state = new();
+
+    public void Load()
+    {
+        try
+        {
+            if (File.Exists(AppPaths.StateFile))
+                _state = JsonSerializer.Deserialize<RuntimeState>(File.ReadAllText(AppPaths.StateFile), Json.Options) ?? new();
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "state.json could not be read; starting fresh");
+            _state = new();
+        }
+    }
+
+    public T Read<T>(Func<RuntimeState, T> read)
+    {
+        lock (_gate) return read(_state);
+    }
+
+    public void Update(Action<RuntimeState> mutate)
+    {
+        lock (_gate)
+        {
+            mutate(_state);
+            try { Json.WriteAtomic(AppPaths.StateFile, _state); }
+            catch (Exception ex) { log.LogWarning(ex, "Could not write state.json"); }
+        }
+    }
+}

@@ -1,0 +1,449 @@
+using System.ComponentModel;
+using System.Text.Json.Serialization;
+
+namespace SensorBridge.Core.Settings;
+
+/// <summary>
+/// Everything a user can configure. Persisted to settings.json.
+/// Treat instances held by <see cref="SettingsStore.Current"/> as read-only: to change settings,
+/// clone, modify and pass the clone to <see cref="SettingsStore.Save"/>.
+/// </summary>
+public sealed class AppSettings
+{
+    public int SchemaVersion { get; set; } = 1;
+
+    public GeneralSettings General { get; set; } = new();
+    public MqttSettings Mqtt { get; set; } = new();
+    public UpdateSettings Updates { get; set; } = new();
+    public HardwareSettings Hardware { get; set; } = new();
+    public DisplaySettings Displays { get; set; } = new();
+    public AudioSettings Audio { get; set; } = new();
+    public MediaSettings Media { get; set; } = new();
+    public IdleSettings Idle { get; set; } = new();
+    public PowerProfileSettings PowerProfiles { get; set; } = new();
+    public PcPowerSettings PcPower { get; set; } = new();
+    public StreamingSettings Streaming { get; set; } = new();
+    public AwayModeSettings AwayMode { get; set; } = new();
+    public SqmSettings Sqm { get; set; } = new();
+    public CoolerSettings Cooler { get; set; } = new();
+
+    public IEnumerable<string> Validate()
+    {
+        if (Mqtt.Enabled && string.IsNullOrWhiteSpace(Mqtt.Host))
+            yield return "MQTT: broker host is required.";
+        if (string.IsNullOrWhiteSpace(Mqtt.DeviceId) || Mqtt.DeviceId.Any(c => !(char.IsLetterOrDigit(c) || c is '_' or '-')))
+            yield return "MQTT: device ID may only contain letters, digits, '_' and '-'.";
+
+        foreach (var dup in Duplicates(Displays.Displays.Select(d => d.Name)))
+            yield return $"Displays: name '{dup}' is used more than once.";
+        foreach (var d in Displays.Displays.Where(d => string.IsNullOrWhiteSpace(d.Name) || string.IsNullOrWhiteSpace(d.MonitorId)))
+            yield return $"Displays: every display needs a name and a monitor ID (check '{d.Name}').";
+        foreach (var dup in Duplicates(Audio.Sinks.Select(s => s.Name)))
+            yield return $"Audio: output name '{dup}' is used more than once.";
+
+        foreach (var curve in Cooler.Curves)
+        {
+            if (string.IsNullOrWhiteSpace(curve.Name) || curve.Name.Equals("Manual", StringComparison.OrdinalIgnoreCase))
+                yield return "Cooler: curve names must be non-empty and cannot be 'Manual'.";
+            if (!Cooling.FanCurve.TryParse(curve.Points, out _, out var error))
+                yield return $"Cooler: curve '{curve.Name}' is invalid: {error}";
+        }
+        if (!HexId.TryParse(Cooler.VendorId, out _) || !HexId.TryParse(Cooler.ProductId, out _))
+            yield return "Cooler: vendor and product IDs must be hex values such as 0x374A.";
+
+        foreach (var p in PowerProfiles.Profiles.Where(p => string.IsNullOrWhiteSpace(p.Name) || string.IsNullOrWhiteSpace(p.Guid)))
+            yield return $"Power profiles: '{p.Name}' needs a name and a GUID.";
+    }
+
+    private static IEnumerable<string> Duplicates(IEnumerable<string> names) =>
+        names.Where(n => !string.IsNullOrWhiteSpace(n))
+             .GroupBy(n => n, StringComparer.OrdinalIgnoreCase)
+             .Where(g => g.Count() > 1)
+             .Select(g => g.Key);
+}
+
+public abstract class FeatureSettings
+{
+    [Setting("Enabled", Order = -100)]
+    public bool Enabled { get; set; } = true;
+}
+
+public enum AppTheme { [Description("Follow Windows")] System, Light, Dark }
+public enum LogVerbosity { [Description("Debug (very detailed)")] Debug, Information, Warning, Error }
+
+public sealed class GeneralSettings
+{
+    [Setting("Run as administrator", Order = 1,
+        Description = "Relaunches elevated on startup. Needed for CPU temperature/power and NVMe sensors. Uses the autostart task when available so no UAC prompt appears.")]
+    public bool RunAsAdministrator { get; set; } = true;
+
+    [Setting("Start minimised to tray", Order = 2)]
+    public bool StartMinimized { get; set; } = true;
+
+    [Setting("Close button minimises to tray", Order = 3, Description = "Use Quit in the tray menu to exit.")]
+    public bool CloseToTray { get; set; } = true;
+
+    [Setting("Show tray notifications", Order = 4)]
+    public bool ShowNotifications { get; set; } = true;
+
+    [Setting("Theme", Order = 5)]
+    public AppTheme Theme { get; set; } = AppTheme.System;
+
+    [Setting("Log level", Order = 6)]
+    public LogVerbosity LogLevel { get; set; } = LogVerbosity.Information;
+}
+
+public enum MqttProtocol { [Description("MQTT 3.1.1")] V311, [Description("MQTT 5.0")] V500 }
+
+public sealed class MqttSettings
+{
+    [Setting("Connect to MQTT", Order = 0, Description = "Turn off to use SensorBridge locally without Home Assistant.")]
+    public bool Enabled { get; set; } = true;
+
+    [Setting("Broker host", Order = 1)]
+    public string Host { get; set; } = "homeassistant.local";
+
+    [Setting("Port", Order = 2, Min = 1, Max = 65535)]
+    public int Port { get; set; } = 1883;
+
+    [Setting("Username", Order = 3)]
+    public string Username { get; set; } = "";
+
+    [Setting("Password", Order = 4), Secret]
+    [JsonConverter(typeof(SecretStringConverter))]
+    public string Password { get; set; } = "";
+
+    [Setting("Use TLS", Order = 5)]
+    public bool UseTls { get; set; }
+
+    [Setting("Allow untrusted TLS certificates", Order = 6)]
+    public bool AllowUntrustedCertificates { get; set; }
+
+    [Setting("MQTT protocol version", Order = 7, Description = "5.0 lets SensorBridge tell you when another client with the same ID takes over the connection.")]
+    public MqttProtocol Protocol { get; set; } = MqttProtocol.V500;
+
+    [Setting("Device ID", Order = 10, Description = "Used in topics and entity IDs. Changing it creates a new device in Home Assistant.")]
+    public string DeviceId { get; set; } = "my_pc";
+
+    [Setting("Device name", Order = 11)]
+    public string DeviceName { get; set; } = "My PC";
+
+    [Setting("Model", Order = 12)]
+    public string Model { get; set; } = "";
+
+    [Setting("Manufacturer", Order = 13)]
+    public string Manufacturer { get; set; } = "";
+
+    [Setting("Client ID", Order = 14, Description = "Blank = device ID. Two clients with the same ID keep disconnecting each other.")]
+    public string ClientId { get; set; } = "";
+
+    [Setting("Base topic", Order = 15, Description = "{device_id} is replaced with the device ID.")]
+    public string BaseTopic { get; set; } = "sensor_bridge/{device_id}";
+
+    [Setting("Discovery prefix", Order = 16)]
+    public string DiscoveryPrefix { get; set; } = "homeassistant";
+
+    [Setting("Publish interval (seconds)", Order = 20, Min = 1, Max = 300,
+        Description = "Changed values are published at most this often. Command results are published immediately.")]
+    public int PublishIntervalSeconds { get; set; } = 5;
+
+    [Setting("Full refresh interval (seconds)", Order = 21, Min = 10, Max = 3600,
+        Description = "Republishes every state even when nothing changed.")]
+    public int FullRefreshSeconds { get; set; } = 60;
+
+    [Setting("Accept retained command messages", Order = 22,
+        Description = "Home Assistant never sends retained commands. Retained ones are usually left over from scripts or tools and re-trigger actions on every reconnect.")]
+    public bool AcceptRetainedCommands { get; set; }
+
+    [Setting("Show as offline while sleeping", Order = 23,
+        Description = "Marks the device unavailable in Home Assistant during sleep, hibernate, restart and shutdown.")]
+    public bool OfflineDuringPowerTransitions { get; set; } = true;
+
+    [JsonIgnore] public string EffectiveClientId => string.IsNullOrWhiteSpace(ClientId) ? DeviceId : ClientId.Trim();
+    [JsonIgnore] public string ResolvedBaseTopic => BaseTopic.Replace("{device_id}", DeviceId).TrimEnd('/');
+}
+
+public sealed class UpdateSettings
+{
+    [Setting("Check for updates automatically", Order = 1)]
+    public bool CheckAutomatically { get; set; } = true;
+
+    [Setting("Install updates automatically", Order = 2, Description = "Downloads new versions and restarts into them without asking.")]
+    public bool InstallAutomatically { get; set; }
+
+    [Setting("Check interval (hours)", Order = 3, Min = 1, Max = 168)]
+    public int CheckIntervalHours { get; set; } = 6;
+
+    [Setting("Include pre-releases", Order = 4)]
+    public bool IncludePrereleases { get; set; }
+
+    [Setting("Repository URL", Order = 5)]
+    public string RepositoryUrl { get; set; } = "https://github.com/maltyjava/SensorBridge";
+
+    [Setting("GitHub access token", Order = 6, Description = "Needed while the repository is private: a fine-grained token with read-only 'Contents' access to this repository."), Secret]
+    [JsonConverter(typeof(SecretStringConverter))]
+    public string GitHubToken { get; set; } = "";
+}
+
+public sealed class HardwareSettings : FeatureSettings
+{
+    [Setting("Update interval (seconds)", Order = 1, Min = 1, Max = 60)]
+    public int UpdateIntervalSeconds { get; set; } = 2;
+
+    [Setting("CPU sensors", Order = 2)] public bool Cpu { get; set; } = true;
+    [Setting("GPU sensors", Order = 3)] public bool Gpu { get; set; } = true;
+    [Setting("Memory sensors", Order = 4)] public bool Memory { get; set; } = true;
+    [Setting("Storage sensors", Order = 5)] public bool Storage { get; set; } = true;
+    [Setting("Motherboard sensors", Order = 6, Description = "Fans and voltages on some boards. Only needed for extra sensors.")] public bool Motherboard { get; set; }
+
+    [Setting("Re-open sensors after resume", Order = 10, Description = "Re-initialises the sensor library after sleep, which avoids stale readings on some machines.")]
+    public bool ReopenAfterResume { get; set; } = true;
+
+    [Setting("Use nvidia-smi when GPU data is missing", Order = 11)]
+    public bool NvidiaSmiFallback { get; set; } = true;
+
+    /// <summary>Extra sensors chosen on the Sensors page. Each one becomes its own Home Assistant entity.</summary>
+    public List<CustomSensor> CustomSensors { get; set; } = [];
+}
+
+public sealed class CustomSensor
+{
+    public string SensorId { get; set; } = "";
+    public string Name { get; set; } = "";
+
+    /// <summary>LibreHardwareMonitor sensor type (Temperature, Power, …); picks the unit and device class.</summary>
+    public string Type { get; set; } = "";
+}
+
+public enum DisplayBackend { [Description("Automatic")] Auto, [Description("Windows display API only")] Native, [Description("DisplayConfig PowerShell module")] PowerShellModule }
+
+public sealed class DisplaySettings : FeatureSettings
+{
+    [Setting("Displays", Order = 1, Description = "Monitor ID is part of the EDID hardware ID (e.g. GSM5BBF). Use 'Detect monitors' to fill it in.")]
+    public List<DisplayEntry> Displays { get; set; } = [];
+
+    [Setting("Switching method", Order = 2, Description = "Auto uses the Windows display API and falls back to the DisplayConfig PowerShell module if it is installed.")]
+    public DisplayBackend Backend { get; set; } = DisplayBackend.Auto;
+
+    [Setting("Settle time after switching (seconds)", Order = 3, Min = 0, Max = 120,
+        Description = "Keeps reporting the requested display while slow outputs (HDMI TVs) negotiate.")]
+    public int SwitchSettleSeconds { get; set; } = 30;
+
+    [Setting("Audio switch delay (ms)", Order = 4, Min = 0, Max = 30000)]
+    public int AudioSwitchDelayMs { get; set; } = 2000;
+
+    [Setting("Poll interval (seconds)", Order = 5, Min = 1, Max = 60)]
+    public int PollIntervalSeconds { get; set; } = 5;
+}
+
+public sealed class DisplayEntry
+{
+    [Setting("Name")] public string Name { get; set; } = "";
+    [Setting("Monitor ID")] public string MonitorId { get; set; } = "";
+    [Setting("Audio output"), Choices(ChoiceSources.AudioSinks)] public string AudioSink { get; set; } = "";
+}
+
+public sealed class AudioSettings : FeatureSettings
+{
+    [Setting("Outputs", Order = 1, Description = "'Device name contains' is matched against the Windows playback device name. Use 'Detect devices'.")]
+    public List<AudioSinkEntry> Sinks { get; set; } = [];
+
+    [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60, Description = "Changes are also picked up instantly from Windows notifications.")]
+    public int PollIntervalSeconds { get; set; } = 10;
+}
+
+public sealed class AudioSinkEntry
+{
+    [Setting("Name")] public string Name { get; set; } = "";
+    [Setting("Device name contains")] public string Match { get; set; } = "";
+}
+
+public enum MediaDetection { [Description("Any app making sound")] AudioLevel, [Description("Media apps reporting 'playing'")] MediaSession, [Description("Either")] Either }
+
+public sealed class MediaSettings : FeatureSettings
+{
+    [Setting("Detection", Order = 1, Description = "Audio level: any app producing sound. Media session: an app reporting 'playing' to Windows.")]
+    public MediaDetection Detection { get; set; } = MediaDetection.AudioLevel;
+
+    [Setting("Audio level threshold", Order = 2, Min = 0, Max = 1)]
+    public double PeakThreshold { get; set; } = 0.001;
+
+    [Setting("Publish now playing (title, artist, app)", Order = 3)]
+    public bool PublishNowPlaying { get; set; } = true;
+
+    [Setting("Poll interval (seconds)", Order = 4, Min = 1, Max = 60)]
+    public int PollIntervalSeconds { get; set; } = 2;
+}
+
+public sealed class IdleSettings : FeatureSettings
+{
+    [Setting("Active threshold (seconds)", Order = 1, Min = 1, Max = 3600, Description = "Reported as Active if there was keyboard or mouse input within this time.")]
+    public int ActiveThresholdSeconds { get; set; } = 4;
+}
+
+public sealed class PowerProfileSettings : FeatureSettings
+{
+    [Setting("Power modes", Order = 1, Description = "Windows 11 power mode overlay GUIDs. A GUID prefix is resolved from the registry.")]
+    public List<PowerProfileEntry> Profiles { get; set; } =
+    [
+        new() { Name = "Performance", Guid = "ded574b5-45a0-4f42-8737-46345c09c238" },
+        new() { Name = "Balanced", Guid = "00000000-0000-0000-0000-000000000000" },
+        new() { Name = "Eco", Guid = "961cc777-2547-4f9d-8174-7d86181b8a7a" },
+    ];
+
+    [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60)]
+    public int PollIntervalSeconds { get; set; } = 5;
+}
+
+public sealed class PowerProfileEntry
+{
+    [Setting("Name")] public string Name { get; set; } = "";
+    [Setting("GUID")] public string Guid { get; set; } = "";
+}
+
+public enum SleepMethod { [Description("Sleep (SetSuspendState)")] Native, [Description("Legacy rundll32 (as in 1.x)")] LegacyRundll32 }
+
+public sealed class PcPowerSettings : FeatureSettings
+{
+    [Setting("Sleep method", Order = 1,
+        Description = "Native calls SetSuspendState directly. LegacyRundll32 matches SensorBridge 1.x, which hibernates instead of sleeping when hibernation is enabled.")]
+    public SleepMethod SleepMethod { get; set; } = SleepMethod.Native;
+
+    [Setting("Restart delay (seconds)", Order = 2, Min = 0, Max = 600)]
+    public int RestartDelaySeconds { get; set; } = 30;
+
+    [Setting("Shutdown delay (seconds)", Order = 3, Min = 0, Max = 600)]
+    public int ShutdownDelaySeconds { get; set; } = 30;
+
+    [Setting("Back online after failed sleep (seconds)", Order = 4, Min = 5, Max = 600,
+        Description = "If Windows doesn't actually sleep, availability is restored after this long.")]
+    public int SleepRecoverySeconds { get; set; } = 30;
+
+    [Setting("Back online after failed hibernate (seconds)", Order = 5, Min = 5, Max = 600)]
+    public int HibernateRecoverySeconds { get; set; } = 45;
+}
+
+public sealed class StreamingSettings : FeatureSettings
+{
+    [Setting("Streaming processes", Order = 1, Description = "Streaming is Active while any of these processes run (one per line, without .exe).")]
+    public List<string> ProcessNames { get; set; } = ["sunshine_wgc_capture"];
+
+    [Setting("Grace period after remote ON (seconds)", Order = 2, Min = 0, Max = 600)]
+    public int GraceSeconds { get; set; } = 30;
+
+    [Setting("Auto-clear remote ON after (seconds)", Order = 3, Min = 0, Max = 3600)]
+    public int WatchdogSeconds { get; set; } = 60;
+
+    [Setting("Poll interval (seconds)", Order = 4, Min = 1, Max = 60)]
+    public int PollIntervalSeconds { get; set; } = 8;
+}
+
+public sealed class AwayModeSettings : FeatureSettings
+{
+    [Setting("Display", Order = 1), Choices(ChoiceSources.Displays)]
+    public string Display { get; set; } = "Virtual";
+
+    [Setting("Audio output", Order = 2), Choices(ChoiceSources.AudioSinks)]
+    public string AudioSink { get; set; } = "Virtual";
+
+    [Setting("Mute audio", Order = 3)]
+    public bool MuteAudio { get; set; } = true;
+
+    [Setting("Restore display and audio when turned off", Order = 4)]
+    public bool RestoreOnExit { get; set; }
+}
+
+public sealed class SqmSettings : FeatureSettings
+{
+    public SqmSettings() => Enabled = false;
+
+    [Setting("SSH host", Order = 1, Description = "Host or alias from %USERPROFILE%\\.ssh\\config. Key-based login is required.")]
+    public string SshHost { get; set; } = "router";
+
+    [Setting("Status command", Order = 2)]
+    public string StatusCommand { get; set; } = "tc qdisc show dev pppoe-wan";
+
+    [Setting("Enabled when output contains", Order = 3)]
+    public string EnabledMarker { get; set; } = "cake";
+
+    [Setting("Enable commands", Order = 4, Description = "Run in order, one per line.")]
+    public List<string> EnableCommands { get; set; } =
+        ["uci set sqm.@queue[0].enabled='1' && uci commit sqm", "/etc/init.d/sqm restart"];
+
+    [Setting("Disable commands", Order = 5, Description = "Run in order, one per line.")]
+    public List<string> DisableCommands { get; set; } =
+        ["uci set sqm.@queue[0].enabled='0' && uci commit sqm", "/etc/init.d/sqm stop"];
+
+    [Setting("Poll interval (seconds)", Order = 6, Min = 10, Max = 3600)]
+    public int PollIntervalSeconds { get; set; } = 30;
+
+    [Setting("Command timeout (seconds)", Order = 7, Min = 2, Max = 120)]
+    public int CommandTimeoutSeconds { get; set; } = 10;
+}
+
+public enum CoolerStartup { [Description("Restore last state")] RestoreLast, [Description("Leave as it is")] KeepDeviceState, [Description("Turn off")] TurnOff, [Description("Start the startup preset")] StartPreset }
+public enum CoolerTemperatureSource { [Description("CPU package")] CpuPackage, [Description("Hottest CPU core")] CpuCoreMax, [Description("Hottest of CPU and GPU")] Hottest }
+
+public sealed class CoolerSettings : FeatureSettings
+{
+    public CoolerSettings() => Enabled = false;
+
+    [Setting("Vendor ID", Order = 1)] public string VendorId { get; set; } = "0x374A";
+    [Setting("Product ID", Order = 2)] public string ProductId { get; set; } = "0xB101";
+
+    [Setting("Fan curves", Order = 3, Description = "Points are temperature:speed pairs, e.g. '40:20, 60:40, 80:70'. Each curve becomes a preset.")]
+    public List<FanCurveEntry> Curves { get; set; } =
+    [
+        new() { Name = "Quiet", Points = "0:1, 40:1, 50:1, 60:1, 70:5, 80:5, 90:10, 100:20" },
+        new() { Name = "Balanced", Points = "0:10, 10:12, 20:13, 40:14, 50:18, 60:21, 70:25, 80:28, 90:32, 100:36" },
+        new() { Name = "Gaming", Points = "0:15, 40:20, 50:30, 60:40, 70:55, 80:70, 90:85, 100:100" },
+    ];
+
+    [Setting("Smooth between curve points", Order = 4, Description = "Off = step to each point's speed (SensorBridge 1.x behaviour).")]
+    public bool InterpolateCurve { get; set; }
+
+    [Setting("Temperature source", Order = 5)]
+    public CoolerTemperatureSource TemperatureSource { get; set; } = CoolerTemperatureSource.CpuPackage;
+
+    [Setting("Curve update interval (seconds)", Order = 6, Min = 1, Max = 60)]
+    public int CurveIntervalSeconds { get; set; } = 3;
+
+    [Setting("Temperature samples to average", Order = 7, Min = 1, Max = 60)]
+    public int TemperatureSamples { get; set; } = 5;
+
+    [Setting("Hysteresis (°C)", Order = 8, Min = 0, Max = 20, Description = "The fan speeds up immediately but only slows down once the temperature has dropped this far.")]
+    public double HysteresisCelsius { get; set; } = 3;
+
+    [Setting("Default manual speed (%)", Order = 9, Min = 1, Max = 100)]
+    public int DefaultManualSpeed { get; set; } = 30;
+
+    [Setting("On startup", Order = 10)]
+    public CoolerStartup StartupBehavior { get; set; } = CoolerStartup.RestoreLast;
+
+    [Setting("Startup preset", Order = 11, Description = "Used when 'On startup' is StartPreset."), Choices(ChoiceSources.CoolerPresets)]
+    public string StartupPreset { get; set; } = "Balanced";
+
+    [Setting("Turn off when the PC sleeps", Order = 12)]
+    public bool TurnOffOnSleep { get; set; }
+
+    [Setting("Restore after the PC wakes", Order = 13, Description = "Returns the cooler to the state it was in before sleep.")]
+    public bool RestoreAfterResume { get; set; } = true;
+}
+
+public sealed class FanCurveEntry
+{
+    [Setting("Name")] public string Name { get; set; } = "";
+    [Setting("Points (°C:%)")] public string Points { get; set; } = "";
+}
+
+public static class HexId
+{
+    public static bool TryParse(string? text, out int value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var s = text.Trim();
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s[2..];
+        return int.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out value) && value is >= 0 and <= 0xFFFF;
+    }
+}
