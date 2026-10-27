@@ -228,7 +228,8 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         {
             if (temp is null)
             {
-                if (_missingTemperatureTicks++ % 20 == 0)
+                // Sensors take a few seconds to open at startup and after sleep, so only warn once it persists.
+                if (++_missingTemperatureTicks % 20 == 10)
                     Log.LogWarning("Cooler curve paused: no CPU temperature (is SensorBridge running as administrator?)");
             }
             else
