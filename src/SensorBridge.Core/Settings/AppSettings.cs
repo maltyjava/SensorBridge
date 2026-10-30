@@ -38,6 +38,9 @@ public sealed class AppSettings
             yield return $"Displays: name '{dup}' is used more than once.";
         foreach (var d in Displays.Displays.Where(d => string.IsNullOrWhiteSpace(d.Name) || string.IsNullOrWhiteSpace(d.MonitorId)))
             yield return $"Displays: every display needs a name and a monitor ID (check '{d.Name}').";
+        foreach (var name in new[] { Displays.LaptopDisplay, Displays.FallbackDisplay }.Where(n => !string.IsNullOrWhiteSpace(n)))
+            if (!Displays.Displays.Any(d => d.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)))
+                yield return $"Displays: '{name}' is not one of the configured displays.";
         foreach (var dup in Duplicates(Audio.Sinks.Select(s => s.Name)))
             yield return $"Audio: output name '{dup}' is used more than once.";
 
@@ -222,17 +225,23 @@ public sealed class DisplaySettings : FeatureSettings
     [Setting("Displays", Order = 1, Description = "Monitor ID is part of the EDID hardware ID (e.g. GSM5BBF). Use 'Detect monitors' to fill it in.")]
     public List<DisplayEntry> Displays { get; set; } = [];
 
-    [Setting("Switching method", Order = 2, Description = "Auto uses the Windows display API and falls back to the DisplayConfig PowerShell module if it is installed.")]
+    [Setting("Laptop screen", Order = 2, Description = "Kept off whenever another display is connected: if Windows turns it on (e.g. because the active monitor was switched off), SensorBridge switches to the fallback display instead."), Choices(ChoiceSources.OptionalDisplays)]
+    public string LaptopDisplay { get; set; } = "";
+
+    [Setting("Fallback display", Order = 3, Description = "Used instead of the laptop screen, and when a requested display isn't connected (e.g. a virtual display dongle). If it isn't connected either, any other connected display is used."), Choices(ChoiceSources.OptionalDisplays)]
+    public string FallbackDisplay { get; set; } = "";
+
+    [Setting("Switching method", Order = 4, Description = "Auto uses the Windows display API and falls back to the DisplayConfig PowerShell module if it is installed.")]
     public DisplayBackend Backend { get; set; } = DisplayBackend.Auto;
 
-    [Setting("Settle time after switching (seconds)", Order = 3, Min = 0, Max = 120,
+    [Setting("Settle time after switching (seconds)", Order = 5, Min = 0, Max = 120,
         Description = "Keeps reporting the requested display while slow outputs (HDMI TVs) negotiate.")]
     public int SwitchSettleSeconds { get; set; } = 30;
 
-    [Setting("Audio switch delay (ms)", Order = 4, Min = 0, Max = 30000)]
+    [Setting("Audio switch delay (ms)", Order = 6, Min = 0, Max = 30000)]
     public int AudioSwitchDelayMs { get; set; } = 2000;
 
-    [Setting("Poll interval (seconds)", Order = 5, Min = 1, Max = 60)]
+    [Setting("Poll interval (seconds)", Order = 7, Min = 1, Max = 60)]
     public int PollIntervalSeconds { get; set; } = 5;
 }
 

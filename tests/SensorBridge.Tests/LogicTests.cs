@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using SensorBridge.Core.Cooling;
+using SensorBridge.Core.Displays;
 using SensorBridge.Core.Hardware;
 using SensorBridge.Core.HomeAssistant;
 using SensorBridge.Core.Settings;
@@ -283,4 +284,44 @@ public class DisplayInteropTests
         Assert.Equal(64, Size("DISPLAYCONFIG_MODE_INFO"));
         Assert.Equal(420, Size("DISPLAYCONFIG_TARGET_DEVICE_NAME"));
     }
+}
+
+public class LaptopScreenTests
+{
+    private static readonly DisplayEntry[] Displays =
+    [
+        new() { Name = "Internal", MonitorId = "BOE0B67" },
+        new() { Name = "Monitor", MonitorId = "XXX3400" },
+        new() { Name = "Virtual", MonitorId = "TCT0270" },
+    ];
+
+    private static MonitorInfo Monitor(string id, bool active, bool available = true) =>
+        new(id, id, id, $@"\?\DISPLAY#{id}#5&1", active, available);
+
+    private static string[] Replacement(params MonitorInfo[] monitors) =>
+        LaptopScreen.Replacement(Displays, monitors, "Internal", "Virtual")?.Select(d => d.Name).ToArray() ?? [];
+
+    [Fact]
+    public void Switches_to_the_fallback_when_windows_turns_the_laptop_screen_on() =>
+        Assert.Equal(["Virtual"], Replacement(Monitor("BOE0B67", true), Monitor("XXX3400", false, available: false), Monitor("TCT0270", false)));
+
+    [Fact]
+    public void Uses_another_connected_display_when_the_fallback_is_missing() =>
+        Assert.Equal(["Monitor"], Replacement(Monitor("BOE0B67", true), Monitor("XXX3400", false)));
+
+    [Fact]
+    public void Keeps_other_displays_that_are_already_on() =>
+        Assert.Equal(["Monitor"], Replacement(Monitor("BOE0B67", true), Monitor("XXX3400", true), Monitor("TCT0270", false)));
+
+    [Fact]
+    public void Leaves_the_laptop_screen_on_when_nothing_else_is_connected() =>
+        Assert.Empty(Replacement(Monitor("BOE0B67", true), Monitor("TCT0270", false, available: false)));
+
+    [Fact]
+    public void Does_nothing_while_the_laptop_screen_is_off() =>
+        Assert.Empty(Replacement(Monitor("BOE0B67", false), Monitor("TCT0270", true)));
+
+    [Fact]
+    public void Does_nothing_without_a_laptop_screen_configured() =>
+        Assert.Null(LaptopScreen.Replacement(Displays, [Monitor("BOE0B67", true), Monitor("TCT0270", false)], "", "Virtual"));
 }

@@ -19,6 +19,7 @@ public sealed class ChoiceProvider(Func<AppSettings> draft)
         return source switch
         {
             ChoiceSources.Displays => s.Displays.Displays.Select(d => d.Name).Where(n => n.Length > 0).ToList(),
+            ChoiceSources.OptionalDisplays => ["", .. s.Displays.Displays.Select(d => d.Name).Where(n => n.Length > 0)],
             ChoiceSources.AudioSinks => s.Audio.Sinks.Select(a => a.Name).Where(n => n.Length > 0).ToList(),
             ChoiceSources.CoolerPresets => ["Manual", .. s.Cooler.Curves.Select(c => c.Name).Where(n => n.Length > 0)],
             _ => [],

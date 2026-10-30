@@ -31,6 +31,8 @@ public sealed class ChoicesAttribute(string source) : Attribute
 public static class ChoiceSources
 {
     public const string Displays = "displays";
+    /// <summary>The configured displays plus an empty entry for "none".</summary>
+    public const string OptionalDisplays = "optionalDisplays";
     public const string AudioSinks = "audioSinks";
     public const string CoolerPresets = "coolerPresets";
 }

@@ -19,6 +19,8 @@ public sealed partial class DisplayFeature(
     private string? _override;
     private DateTime _overrideUntil;
     private int _refreshQueued;
+    private bool _laptopChosen;
+    private DateTime _lastLaptopSwitchAt;
 
     public override string Id => "displays";
     public override string DisplayName => "Displays";
@@ -37,7 +39,7 @@ public sealed partial class DisplayFeature(
     {
         Options = [.. Settings.Displays.Select(d => d.Name), Multiple];
         Context.Power.DisplaySettingsChanged += OnDisplaySettingsChanged;
-        RunEvery(() => TimeSpan.FromSeconds(Settings.PollIntervalSeconds), _ => RefreshAsync(), "Display refresh");
+        RunEvery(() => TimeSpan.FromSeconds(Settings.PollIntervalSeconds), _ => RunSilentlyAsync(() => CheckAsync()), "Display refresh");
         return Task.CompletedTask;
     }
 
@@ -54,9 +56,33 @@ public sealed partial class DisplayFeature(
         {
             await Task.Delay(500);
             Interlocked.Exchange(ref _refreshQueued, 0);
-            try { await RefreshAsync(immediate: true); }
+            try { await RunSilentlyAsync(() => CheckAsync(immediate: true)); }
             catch (Exception ex) { Log.LogDebug(ex, "Display refresh after change failed"); }
         });
+    }
+
+    private async Task CheckAsync(bool immediate = false)
+    {
+        await KeepLaptopScreenOffAsync();
+        await RefreshAsync(immediate);
+    }
+
+    /// <summary>
+    /// Windows turns the laptop screen on by itself when the only active monitor goes away (e.g. it is
+    /// switched off). Unless it was chosen on purpose, switch to another connected display instead.
+    /// </summary>
+    private async Task KeepLaptopScreenOffAsync()
+    {
+        var s = Settings;
+        if (string.IsNullOrWhiteSpace(s.LaptopDisplay) || _laptopChosen || away.IsActive) return;
+        if (_override is not null && DateTime.UtcNow < _overrideUntil) return; // a switch is still settling
+        if (DateTime.UtcNow - _lastLaptopSwitchAt < TimeSpan.FromSeconds(10)) return;
+
+        var replacement = LaptopScreen.Replacement(s.Displays, displays.GetMonitors(), s.LaptopDisplay, s.FallbackDisplay);
+        if (replacement is null) return;
+        _lastLaptopSwitchAt = DateTime.UtcNow;
+        Log.LogInformation("The laptop screen came on; switching to {Displays}", string.Join(" + ", replacement.Select(d => d.Name)));
+        await SetActiveAsync(replacement);
     }
 
     public Task RefreshAsync(bool immediate = false)
@@ -97,6 +123,7 @@ public sealed partial class DisplayFeature(
         _manualMode = false;
         var entry = Find(name);
         if (entry is null) return;
+        _laptopChosen = IsLaptop(entry);
 
         if (await SetActiveAsync([entry]))
         {
@@ -133,6 +160,7 @@ public sealed partial class DisplayFeature(
             return;
         }
         _override = null;
+        _laptopChosen = desired.Any(IsLaptop);
         await SetActiveAsync(desired);
         await RefreshAsync(immediate: true);
     });
@@ -141,6 +169,7 @@ public sealed partial class DisplayFeature(
     internal Task ShowOnlyAsync(string name) => RunCommandAsync($"Away mode display → {name}", async () =>
     {
         _manualMode = false;
+        _laptopChosen = false;
         if (Find(name) is { } entry && await SetActiveAsync([entry]))
         {
             _override = entry.Name;
@@ -156,7 +185,9 @@ public sealed partial class DisplayFeature(
         return entry;
     }
 
-    private async Task<bool> SetActiveAsync(IReadOnlyList<DisplayEntry> wanted)
+    private bool IsLaptop(DisplayEntry entry) => entry.Name.Equals(Settings.LaptopDisplay.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private async Task<bool> SetActiveAsync(IReadOnlyList<DisplayEntry> wanted, bool allowFallback = true)
     {
         var backend = Settings.Backend;
         if (backend != DisplayBackend.PowerShellModule)
@@ -191,6 +222,16 @@ public sealed partial class DisplayFeature(
             {
                 Log.LogWarning("DisplayConfig module switch failed: {Message}", ex.Message);
             }
+        }
+
+        // Extending to everything would turn the laptop screen on too, so prefer the fallback display.
+        if (allowFallback && !string.IsNullOrWhiteSpace(Settings.LaptopDisplay + Settings.FallbackDisplay)
+            && LaptopScreen.Alternative(Settings.Displays, displays.GetMonitors(), Settings.LaptopDisplay, Settings.FallbackDisplay) is { } alternative
+            && !wanted.Contains(alternative))
+        {
+            Log.LogWarning("Switching to {Display} instead", alternative.Name);
+            await SetActiveAsync([alternative], allowFallback: false);
+            return false;
         }
 
         Log.LogWarning("Falling back to extending the desktop to all displays");
