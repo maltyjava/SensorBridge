@@ -9,7 +9,7 @@ namespace SensorBridge.Core.Features;
 
 /// <summary>
 /// Llano V12 Ultra laptop cooler: on/off, manual speed and temperature-driven presets (one per fan curve).
-/// The last state is remembered between runs and restored at startup and after the PC wakes.
+/// The last state is remembered between runs and restored at startup and after the PC wakes, or a default preset is started instead.
 /// </summary>
 public sealed partial class CoolerFeature(FeatureContext context, HardwareMonitor monitor) : FeatureBase<CoolerSettings>(context)
 {
@@ -340,9 +340,14 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
                     Speed = s.IsOn ? s.Speed : 0;
                 }
 
-                if (!SleepRestore.ShouldRestore(Settings.RestoreAfterResume, _resumedAt, _lastCommandAt))
+                var behavior = Settings.ResumeBehavior;
+                if (!SleepRestore.ShouldRestore(behavior != CoolerResume.KeepDeviceState, _resumedAt, _lastCommandAt))
                 {
-                    if (Settings.RestoreAfterResume) Log.LogInformation("Cooler: not restoring the pre-sleep state because a newer command arrived after waking");
+                    if (behavior != CoolerResume.KeepDeviceState) Log.LogInformation("Cooler: not applying the after-wake setting because a newer command arrived after waking");
+                }
+                else if (behavior == CoolerResume.StartPreset)
+                {
+                    await ApplyPresetAsync(Settings.StartupPreset);
                 }
                 else if (_beforeSleep is { } before)
                 {

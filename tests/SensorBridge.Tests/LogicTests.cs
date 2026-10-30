@@ -75,6 +75,17 @@ public class SleepRestoreTests
         Assert.True(SleepRestore.ShouldRestore(true, woke, null));
         Assert.False(SleepRestore.ShouldRestore(false, woke, null));
     }
+
+    [Theory]
+    [InlineData("""{"restoreAfterResume": false}""", CoolerResume.KeepDeviceState)]
+    [InlineData("""{"restoreAfterResume": true}""", CoolerResume.RestoreBeforeSleep)]
+    [InlineData("""{"resumeBehavior": "StartPreset"}""", CoolerResume.StartPreset)]
+    public void Old_restore_after_resume_switch_is_migrated(string json, CoolerResume expected)
+    {
+        var settings = System.Text.Json.JsonSerializer.Deserialize<CoolerSettings>(json, Json.Options)!;
+        Assert.Equal(expected, settings.ResumeBehavior);
+        Assert.DoesNotContain("restoreAfterResume", System.Text.Json.JsonSerializer.Serialize(settings, Json.Options));
+    }
 }
 
 public class LlanoProtocolTests

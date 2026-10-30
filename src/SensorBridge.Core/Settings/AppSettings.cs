@@ -381,7 +381,8 @@ public sealed class SqmSettings : FeatureSettings
     public int CommandTimeoutSeconds { get; set; } = 10;
 }
 
-public enum CoolerStartup { [Description("Restore last state")] RestoreLast, [Description("Leave as it is")] KeepDeviceState, [Description("Turn off")] TurnOff, [Description("Start the startup preset")] StartPreset }
+public enum CoolerStartup { [Description("Restore last state")] RestoreLast, [Description("Leave as it is")] KeepDeviceState, [Description("Turn off")] TurnOff, [Description("Start the default preset")] StartPreset }
+public enum CoolerResume { [Description("Restore the state before sleep")] RestoreBeforeSleep, [Description("Leave as it is")] KeepDeviceState, [Description("Start the default preset")] StartPreset }
 public enum CoolerTemperatureSource { [Description("CPU package")] CpuPackage, [Description("Hottest CPU core")] CpuCoreMax, [Description("Hottest of CPU and GPU")] Hottest }
 
 public sealed class CoolerSettings : FeatureSettings
@@ -420,14 +421,22 @@ public sealed class CoolerSettings : FeatureSettings
     [Setting("On startup", Order = 10)]
     public CoolerStartup StartupBehavior { get; set; } = CoolerStartup.RestoreLast;
 
-    [Setting("Startup preset", Order = 11, Description = "Used when 'On startup' is StartPreset."), Choices(ChoiceSources.CoolerPresets)]
+    [Setting("Default preset", Order = 11, Description = "Started at startup and after waking when those are set to 'Start the default preset'."), Choices(ChoiceSources.CoolerPresets)]
     public string StartupPreset { get; set; } = "Balanced";
 
     [Setting("Turn off when the PC sleeps", Order = 12)]
     public bool TurnOffOnSleep { get; set; }
 
-    [Setting("Restore after the PC wakes", Order = 13, Description = "Returns the cooler to the state it was in before sleep. If it was switched off less than 30 seconds before sleeping (e.g. by a Home Assistant sleep script), it returns to the state before that. A command received after waking always wins.")]
-    public bool RestoreAfterResume { get; set; } = true;
+    [Setting("After the PC wakes", Order = 13, Description = "Restoring returns the cooler to the state it was in before sleep; if it was switched off less than 30 seconds before sleeping (e.g. by a Home Assistant sleep script), it returns to the state before that. A command received after waking always wins.")]
+    public CoolerResume ResumeBehavior { get; set; } = CoolerResume.RestoreBeforeSleep;
+
+    /// <summary>Settings files from before <see cref="ResumeBehavior"/> had this on/off switch instead.</summary>
+    [JsonPropertyName("restoreAfterResume"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyRestoreAfterResume
+    {
+        get => null;
+        set { if (value == false) ResumeBehavior = CoolerResume.KeepDeviceState; }
+    }
 }
 
 public sealed class FanCurveEntry
