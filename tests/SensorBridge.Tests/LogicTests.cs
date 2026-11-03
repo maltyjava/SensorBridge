@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using SensorBridge.Core.Cooling;
 using SensorBridge.Core.Displays;
 using SensorBridge.Core.Hardware;
@@ -324,4 +326,195 @@ public class LaptopScreenTests
     [Fact]
     public void Does_nothing_without_a_laptop_screen_configured() =>
         Assert.Null(LaptopScreen.Replacement(Displays, [Monitor("BOE0B67", true), Monitor("TCT0270", false)], "", "Virtual"));
+}
+
+public class SensorWorkerTests
+{
+    private static SensorBatch Batch(float value) =>
+        new([new("/nvme/0/temperature/0", "/nvme/0", "Predator SSD GM7 1TB", "Storage", "Composite Temperature", "Temperature", value)],
+            [new("/nvme/0", "Predator SSD GM7 1TB", 158.84)]);
+
+    private sealed class FakeSource(Func<SensorBatch> read) : ISensorSource
+    {
+        public int DeviceCount => 1;
+        public SensorBatch Read() => read();
+        public void Dispose() { }
+    }
+
+    private static SensorWorker Worker(Func<SensorBatch> read) =>
+        new("Test", () => new FakeSource(read), () => TimeSpan.FromMilliseconds(10), () => false, NullLogger.Instance);
+
+    private static void WaitFor(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!condition() && DateTime.UtcNow < deadline) Thread.Sleep(5);
+        Assert.True(condition());
+    }
+
+    [Fact]
+    public void A_stuck_read_does_not_hold_up_another_worker_and_recovers_when_it_returns()
+    {
+        using var release = new ManualResetEventSlim(false);
+        var stuck = Worker(() =>
+        {
+            release.Wait();
+            return Batch(40);
+        });
+        var reads = 0;
+        var healthy = Worker(() =>
+        {
+            Interlocked.Increment(ref reads);
+            return Batch(41);
+        });
+        stuck.Start();
+        healthy.Start();
+
+        var seen = Volatile.Read(ref reads);
+        WaitFor(() => Volatile.Read(ref reads) > seen + 3);
+        Assert.False(stuck.HasRead);
+        Assert.True(stuck.IsStuck(DateTime.UtcNow.AddMinutes(2), TimeSpan.FromSeconds(60)));
+        Assert.False(stuck.IsStuck(DateTime.UtcNow, TimeSpan.FromSeconds(60)));
+
+        release.Set();
+        WaitFor(() => stuck.HasRead);
+        Assert.Equal(40f, stuck.Current(DateTime.UtcNow)!.Readings[0].Value);
+        healthy.Stop(TimeSpan.FromSeconds(5));
+        stuck.Stop(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void Old_values_become_unknown_but_the_sensors_stay()
+    {
+        var worker = Worker(() => Batch(40));
+        worker.Start();
+        WaitFor(() => worker.HasRead);
+
+        var now = DateTime.UtcNow;
+        Assert.Equal(40f, worker.Current(now)!.Readings[0].Value);
+        var old = worker.Current(now.AddMinutes(5))!;
+        Assert.Null(old.Readings[0].Value);
+        Assert.Equal("Composite Temperature", old.Readings[0].Name);
+        Assert.Null(old.Drives[0].FreeGb);
+        worker.Stop(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void Sleeping_is_not_mistaken_for_stuck_or_stale_sensors()
+    {
+        using var release = new ManualResetEventSlim(false);
+        var calls = 0;
+        var worker = Worker(() =>
+        {
+            if (Interlocked.Increment(ref calls) > 1) release.Wait();
+            return Batch(40);
+        });
+        worker.Start();
+        WaitFor(() => Volatile.Read(ref calls) > 1);
+
+        var wokeAt = DateTime.UtcNow.AddHours(8);
+        Assert.True(worker.IsStuck(wokeAt, TimeSpan.FromSeconds(60)));
+        Assert.Null(worker.Current(wokeAt)!.Readings[0].Value);
+
+        worker.ExcuseTimeAway(wokeAt);
+        Assert.False(worker.IsStuck(wokeAt, TimeSpan.FromSeconds(60)));
+        Assert.Equal(40f, worker.Current(wokeAt)!.Readings[0].Value);
+        release.Set();
+        worker.Stop(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void A_failure_opening_sensors_is_reported()
+    {
+        var worker = new SensorWorker("Test", () => throw new InvalidOperationException("driver missing"),
+            () => TimeSpan.FromMilliseconds(10), () => false, NullLogger.Instance);
+        worker.Start();
+        WaitFor(() => worker.Error == "driver missing");
+        worker.Stop(TimeSpan.FromMilliseconds(50));
+    }
+
+    [Fact]
+    public void A_stopped_worker_gives_up_waiting_and_exits_without_more_reads_once_unstuck()
+    {
+        using var release = new ManualResetEventSlim(false);
+        var calls = 0;
+        var worker = Worker(() =>
+        {
+            Interlocked.Increment(ref calls);
+            release.Wait();
+            return Batch(40);
+        });
+        worker.Start();
+        WaitFor(() => Volatile.Read(ref calls) == 1);
+
+        worker.Stop(TimeSpan.FromMilliseconds(50));
+        release.Set();
+        Thread.Sleep(100);
+        Assert.Equal(1, Volatile.Read(ref calls));
+    }
+
+    [Fact]
+    public void Drives_keep_their_names_while_their_values_are_unknown()
+    {
+        var unknown = Batch(40).WithoutValues();
+        var cpu = LegacySensorMapper.Map(new(unknown.Readings, unknown.Drives, 32UL << 30, 16UL << 30, 50)).Cpu;
+        Assert.Equal("Predator", cpu["nvme_1_name"]);
+        Assert.False(cpu.ContainsKey("nvme_1_temp"));
+        Assert.False(cpu.ContainsKey("nvme_1_free_gb"));
+        Assert.False(cpu.ContainsKey("nvme_temp"));
+        Assert.Equal(50.0, cpu["cpu_load"]);
+    }
+
+    [Fact]
+    public void Lost_cpu_sensors_drop_out_while_load_and_memory_keep_working()
+    {
+        SensorReading[] cpuSensors =
+        [
+            new("/intelcpu/0/temperature/0", "/intelcpu/0", "CPU", "Cpu", "CPU Package", "Temperature", 61f),
+            new("/intelcpu/0/load/0", "/intelcpu/0", "CPU", "Cpu", "CPU Total", "Load", 7f),
+        ];
+        var unknown = new SensorBatch(cpuSensors, []).WithoutValues();
+        var result = LegacySensorMapper.Map(new(unknown.Readings, unknown.Drives, 32UL << 30, 16UL << 30, 50));
+        Assert.False(result.Cpu.ContainsKey("package_temp"));
+        Assert.Null(result.CpuTemperature);
+        Assert.Equal(50.0, result.Cpu["cpu_load"]);
+        Assert.Equal(50.0, result.Cpu["ram_used_pct"]);
+    }
+}
+
+public class MissingValuesTests
+{
+    private static readonly DateTime T0 = new(2026, 11, 3, 2, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Keeps_the_output_unchanged_while_every_key_is_present()
+    {
+        var missing = new MissingValues(TimeSpan.FromSeconds(15));
+        var values = new Dictionary<string, object> { ["package_temp"] = 40.0 };
+        Assert.Equal("""{"package_temp":40}""", JsonSerializer.Serialize(missing.Fill(values, T0)));
+        Assert.Equal("""{"package_temp":40}""", JsonSerializer.Serialize(missing.Fill(values, T0.AddHours(1))));
+    }
+
+    [Fact]
+    public void A_key_that_stays_away_is_sent_as_null_after_the_grace_period()
+    {
+        var missing = new MissingValues(TimeSpan.FromSeconds(15));
+        missing.Fill(new Dictionary<string, object> { ["package_temp"] = 40.0, ["cpu_load"] = 5.0 }, T0);
+        var without = new Dictionary<string, object> { ["cpu_load"] = 6.0 };
+
+        Assert.False(missing.Fill(without, T0.AddSeconds(10)).ContainsKey("package_temp"));
+        Assert.Equal("""{"cpu_load":6,"package_temp":null}""", JsonSerializer.Serialize(missing.Fill(without, T0.AddSeconds(16))));
+    }
+
+    [Fact]
+    public void A_key_that_comes_back_replaces_the_null()
+    {
+        var missing = new MissingValues(TimeSpan.FromSeconds(15));
+        missing.Fill(new Dictionary<string, object> { ["package_temp"] = 40.0 }, T0);
+        missing.Fill(new Dictionary<string, object>(), T0.AddMinutes(1));
+        Assert.Equal("""{"package_temp":41}""", JsonSerializer.Serialize(missing.Fill(new Dictionary<string, object> { ["package_temp"] = 41.0 }, T0.AddMinutes(2))));
+    }
+
+    [Fact]
+    public void A_key_never_seen_is_not_invented() =>
+        Assert.Empty(new MissingValues(TimeSpan.FromSeconds(15)).Fill(new Dictionary<string, object>(), T0));
 }

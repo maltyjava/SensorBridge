@@ -11,7 +11,19 @@ namespace SensorBridge.Core.Features;
 /// <summary>CPU, GPU, iGPU, RAM and NVMe sensors, plus any extra sensors chosen on the Sensors page.</summary>
 public sealed partial class HardwareFeature(FeatureContext context, HardwareMonitor monitor) : FeatureBase<HardwareSettings>(context)
 {
+    /// <summary>Home Assistant's sensors show "unknown" for this payload.</summary>
+    private const string UnknownState = "None";
+
+    private const string NotElevated = "Not running as administrator: CPU temperature, CPU power and NVMe temperature are unavailable.";
+
+    /// <summary>Long enough to ride out the sensor library re-opening after sleep.</summary>
+    private static readonly TimeSpan MissingGrace = TimeSpan.FromSeconds(15);
+
     private IDisposable? _lease;
+    private bool _elevated;
+    private MissingValues _missingCpu = new(MissingGrace);
+    private MissingValues _missingGpu = new(MissingGrace);
+    private MissingValues _missingPlain = new(MissingGrace);
     private (string, string) _registeredLabels;
     private DateTime _lastNvidiaSmi = DateTime.MinValue;
     private Dictionary<string, object>? _nvidiaSmiCache;
@@ -41,6 +53,11 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
 
     protected override async Task OnStartAsync(CancellationToken ct)
     {
+        _elevated = Platform.Native.IsElevated;
+        _missingCpu = new(MissingGrace);
+        _missingGpu = new(MissingGrace);
+        _missingPlain = new(MissingGrace);
+
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnFirst(HardwareSnapshot _) => first.TrySetResult();
         monitor.Updated += OnFirst;
@@ -50,8 +67,7 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
         // Wait briefly for real drive names so NVMe entities are announced with the right labels.
         await Task.WhenAny(first.Task, Task.Delay(TimeSpan.FromSeconds(10), ct));
         monitor.Updated -= OnFirst;
-        if (!Platform.Native.IsElevated)
-            SetStatus(FeatureState.Warning, "Not running as administrator: CPU temperature, CPU power and NVMe temperature are unavailable.");
+        ShowHealth();
     }
 
     protected override Task OnStopAsync()
@@ -69,22 +85,33 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
         if (Settings.NvidiaSmiFallback && !gpu.ContainsKey("gpu_temp") && !gpu.ContainsKey("gpu_load"))
             MergeNvidiaSmi(gpu);
 
-        Bridge.PublishJson("sensors/cpu", cpu);
-        Bridge.PublishJson("sensors/gpu", gpu);
+        Bridge.PublishJson("sensors/cpu", _missingCpu.Fill(cpu, snapshot.Timestamp));
+        Bridge.PublishJson("sensors/gpu", _missingGpu.Fill(gpu, snapshot.Timestamp));
 
+        var plain = new Dictionary<string, object>();
         var cpuW = cpu.TryGetValue("cpu_power", out var c) ? (double?)c : null;
         var gpuW = gpu.TryGetValue("gpu_power_w", out var g) ? (double?)g : null;
         if (cpuW is not null || gpuW is not null)
-            Bridge.PublishState("sensors/system_power", Math.Round((cpuW ?? 0) + (gpuW ?? 0), 1));
+            plain["sensors/system_power"] = Math.Round((cpuW ?? 0) + (gpuW ?? 0), 1);
 
         foreach (var custom in Settings.CustomSensors)
         {
             if (snapshot.Find(custom.SensorId)?.Value is { } value)
-                Bridge.PublishState(CustomTopic(custom), Math.Round(value, 2).ToString(CultureInfo.InvariantCulture));
+                plain[CustomTopic(custom)] = Math.Round(value, 2);
         }
+
+        foreach (var (topic, value) in _missingPlain.Fill(plain, snapshot.Timestamp))
+            Bridge.PublishState(topic, value is double d ? d.ToString(CultureInfo.InvariantCulture) : UnknownState);
 
         Snapshot = new HardwareSnapshot(snapshot.Sensors, cpu, gpu, snapshot.CpuTemperature, snapshot.Timestamp);
         if (DriveLabels(cpu) != _registeredLabels) RegisterEntities();
+        ShowHealth();
+    }
+
+    private void ShowHealth()
+    {
+        if ((monitor.Problem ?? (_elevated ? null : NotElevated)) is { } problem) SetStatus(FeatureState.Warning, problem);
+        else if (State == FeatureState.Warning) SetStatus(FeatureState.Running, "");
     }
 
     private void MergeNvidiaSmi(Dictionary<string, object> gpu)

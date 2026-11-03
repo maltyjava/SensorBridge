@@ -199,6 +199,9 @@ public sealed class HardwareSettings : FeatureSettings
     [Setting("Storage sensors", Order = 5)] public bool Storage { get; set; } = true;
     [Setting("Motherboard sensors", Order = 6, Description = "Fans and voltages on some boards. Only needed for extra sensors.")] public bool Motherboard { get; set; }
 
+    [Setting("Drive update interval (seconds)", Order = 7, Min = 5, Max = 600, Description = "How often to read NVMe temperature and free space. These queries go to the drives themselves, so they run less often than the other sensors.")]
+    public int DriveIntervalSeconds { get; set; } = 30;
+
     [Setting("Re-open sensors after resume", Order = 10, Description = "Re-initialises the sensor library after sleep, which avoids stale readings on some machines.")]
     public bool ReopenAfterResume { get; set; } = true;
 

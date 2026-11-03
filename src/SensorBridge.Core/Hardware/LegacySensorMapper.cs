@@ -7,7 +7,7 @@ namespace SensorBridge.Core.Hardware;
 public static class LegacySensorMapper
 {
     /// <summary>Free space for a drive; Key matches the storage hardware ID when LibreHardwareMonitor sees the drive.</summary>
-    public sealed record DriveSpace(string Key, string Name, double FreeGb);
+    public sealed record DriveSpace(string Key, string Name, double? FreeGb);
 
     public sealed record Inputs(
         IReadOnlyList<SensorReading> Sensors,
@@ -25,7 +25,7 @@ public static class LegacySensorMapper
         var sensors = input.Sensors.Where(s => s.Value is { } v && !float.IsNaN(v)).ToList();
 
         MapCpu(sensors.Where(s => s.HardwareType == "Cpu").ToList(), cpu);
-        MapStorage(sensors.Where(s => s.HardwareType == "Storage").ToList(), input.Drives, cpu);
+        MapStorage(input.Sensors.Where(s => s.HardwareType == "Storage").ToList(), input.Drives, cpu);
         MapMemory(input, cpu);
         if (!cpu.ContainsKey("cpu_load")) cpu["cpu_load"] = Round(input.FallbackCpuLoad);
 
@@ -70,6 +70,7 @@ public static class LegacySensorMapper
         {
             var key = DriveKey(x.HardwareId);
             names.TryAdd(key, x.HardwareName);
+            if (x.Value is not { } v || float.IsNaN(v)) continue;
             if (x.Type == "Temperature" && (Has(x, "composite", "temperature #1") || !temps.ContainsKey(key)))
                 temps[key] = Round(V(x));
             else if (x.Type == "Data" && Has(x, "free space"))
@@ -79,7 +80,7 @@ public static class LegacySensorMapper
         {
             var k = DriveKey(drive.Key);
             names.TryAdd(k, drive.Name);
-            free.TryAdd(k, Round(drive.FreeGb));
+            if (drive.FreeGb is { } gb) free.TryAdd(k, Round(gb));
         }
         if (names.Count == 0) return;
 
