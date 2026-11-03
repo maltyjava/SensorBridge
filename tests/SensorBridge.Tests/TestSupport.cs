@@ -51,12 +51,19 @@ internal static class TestSupport
 
     public sealed record Graph(SettingsStore Settings, HomeAssistantBridge Bridge, IReadOnlyList<IFeature> Features);
 
+    /// <summary>Test classes run in parallel, but all share one settings file.</summary>
+    private static readonly object SettingsFile = new();
+
     /// <summary>Builds every feature against the given settings without starting anything.</summary>
     public static Graph BuildFeatures(AppSettings settings)
     {
         EnsureInitialized();
-        var store = new SettingsStore(NullLogger<SettingsStore>.Instance);
-        store.Save(settings);
+        SettingsStore store;
+        lock (SettingsFile)
+        {
+            store = new SettingsStore(NullLogger<SettingsStore>.Instance);
+            store.Save(settings);
+        }
         var runtime = new RuntimeStateStore(NullLogger<RuntimeStateStore>.Instance);
         var power = new PowerEvents(NullLogger<PowerEvents>.Instance);
         var mqtt = new MqttConnection(store, NullLogger<MqttConnection>.Instance);

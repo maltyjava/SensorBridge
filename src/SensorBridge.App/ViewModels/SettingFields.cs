@@ -183,6 +183,20 @@ public sealed partial class TableField : SettingField
         if (SelectedRow is not null) Rows.Remove(SelectedRow);
     }
 
+    [RelayCommand]
+    private void MoveRowUp() => MoveSelectedRow(-1);
+
+    [RelayCommand]
+    private void MoveRowDown() => MoveSelectedRow(1);
+
+    private void MoveSelectedRow(int offset)
+    {
+        if (SelectedRow is null) return;
+        var from = Rows.IndexOf(SelectedRow);
+        var to = from + offset;
+        if (from >= 0 && to >= 0 && to < Rows.Count) Rows.Move(from, to);
+    }
+
     /// <summary>Called by the grid after a cell edit, so the page knows there are unsaved changes.</summary>
     public void MarkEdited() => RaiseChanged();
 

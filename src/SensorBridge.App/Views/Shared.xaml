@@ -124,6 +124,8 @@
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                     <ui:Button Content="Add" Icon="{ui:SymbolIcon Add24}" Command="{Binding AddRowCommand}" />
                     <ui:Button Content="Remove selected" Icon="{ui:SymbolIcon Delete24}" Margin="8,0,0,0" Command="{Binding RemoveRowCommand}" />
+                    <ui:Button Content="Move up" Icon="{ui:SymbolIcon ArrowUp24}" Margin="8,0,0,0" Command="{Binding MoveRowUpCommand}" />
+                    <ui:Button Content="Move down" Icon="{ui:SymbolIcon ArrowDown24}" Margin="8,0,0,0" Command="{Binding MoveRowDownCommand}" />
                 </StackPanel>
             </StackPanel>
         </ui:Card>

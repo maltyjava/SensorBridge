@@ -518,3 +518,40 @@ public class MissingValuesTests
     public void A_key_never_seen_is_not_invented() =>
         Assert.Empty(new MissingValues(TimeSpan.FromSeconds(15)).Fill(new Dictionary<string, object>(), T0));
 }
+
+public class ListOrderTests
+{
+    private static string[] Options(AppSettings settings, string objectId)
+    {
+        var graph = TestSupport.BuildFeatures(settings);
+        var entity = graph.Features.SelectMany(f => f.DescribeEntities()).Single(e => e.ObjectId == objectId);
+        return Discovery.BuildConfig(graph.Settings.Current.Mqtt, entity)["options"]!.AsArray().Select(o => o!.GetValue<string>()).ToArray();
+    }
+
+    [Fact]
+    public void Display_dropdown_follows_the_list_order_with_multiple_last()
+    {
+        var s = TestSupport.LegacyEquivalent();
+        s.Displays.Displays.Reverse();
+        Assert.Equal(["Virtual", "TV", "Monitor", "Internal", "Multiple"], Options(s, "active_display"));
+    }
+
+    [Fact]
+    public void Audio_dropdown_follows_the_list_order()
+    {
+        var s = TestSupport.LegacyEquivalent();
+        s.Audio.Sinks.Reverse();
+        Assert.Equal(["Virtual", "TV", "Monitor", "Internal"], Options(s, "audio_sink"));
+    }
+
+    [Fact]
+    public void Reordering_counts_as_a_settings_change_so_the_dropdown_is_announced_again()
+    {
+        var before = TestSupport.LegacyEquivalent();
+        var after = TestSupport.LegacyEquivalent();
+        after.Displays.Displays.Reverse();
+        after.Audio.Sinks.Reverse();
+        Assert.False(Json.SameContent(before.Displays, after.Displays));
+        Assert.False(Json.SameContent(before.Audio, after.Audio));
+    }
+}

@@ -225,7 +225,7 @@ public enum DisplayBackend { [Description("Automatic")] Auto, [Description("Wind
 
 public sealed class DisplaySettings : FeatureSettings
 {
-    [Setting("Displays", Order = 1, Description = "Monitor ID is part of the EDID hardware ID (e.g. GSM5BBF). Use 'Detect monitors' to fill it in.")]
+    [Setting("Displays", Order = 1, Description = "Monitor ID is part of the EDID hardware ID (e.g. GSM5BBF). Use 'Detect monitors' to fill it in. The order here is the order of the Home Assistant drop-down.")]
     public List<DisplayEntry> Displays { get; set; } = [];
 
     [Setting("Laptop screen", Order = 2, Description = "Kept off whenever another display is connected: if Windows turns it on (e.g. because the active monitor was switched off), SensorBridge switches to the fallback display instead."), Choices(ChoiceSources.OptionalDisplays)]
@@ -257,7 +257,7 @@ public sealed class DisplayEntry
 
 public sealed class AudioSettings : FeatureSettings
 {
-    [Setting("Outputs", Order = 1, Description = "'Device name contains' is matched against the Windows playback device name. Use 'Detect devices'.")]
+    [Setting("Outputs", Order = 1, Description = "'Device name contains' is matched against the Windows playback device name. Use 'Detect devices'. The order here is the order of the Home Assistant drop-down.")]
     public List<AudioSinkEntry> Sinks { get; set; } = [];
 
     [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60, Description = "Changes are also picked up instantly from Windows notifications.")]
