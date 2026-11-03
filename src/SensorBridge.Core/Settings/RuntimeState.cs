@@ -10,6 +10,9 @@ public sealed class RuntimeState
 
     /// <summary>Discovery topics published last run, so removed entities can be cleaned up in Home Assistant.</summary>
     public List<string> PublishedDiscoveryTopics { get; set; } = [];
+
+    /// <summary>Where OmenMon was last seen running, for when it isn't running yet.</summary>
+    public string OmenMonPath { get; set; } = "";
 }
 
 public sealed class CoolerMemory

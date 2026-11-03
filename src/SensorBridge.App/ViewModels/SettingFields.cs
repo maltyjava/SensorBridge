@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
 
 namespace SensorBridge.App.ViewModels;
@@ -22,6 +23,7 @@ public sealed class ChoiceProvider(Func<AppSettings> draft)
             ChoiceSources.OptionalDisplays => ["", .. s.Displays.Displays.Select(d => d.Name).Where(n => n.Length > 0)],
             ChoiceSources.AudioSinks => s.Audio.Sinks.Select(a => a.Name).Where(n => n.Length > 0).ToList(),
             ChoiceSources.CoolerPresets => ["Manual", .. s.Cooler.Curves.Select(c => c.Name).Where(n => n.Length > 0)],
+            ChoiceSources.GpuPowerLevels => OmenMon.GpuPowerLevels,
             _ => [],
         };
     }

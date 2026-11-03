@@ -60,8 +60,9 @@ public sealed class SettingsStore(ILogger<SettingsStore> log)
     {
         SecretStringConverter.TakeSawPlainText();
         Current = ReadFile(FilePath, log);
-        // Write defaults on first run, and re-write if a secret was typed into the file in plain text so it gets encrypted.
-        if (!File.Exists(FilePath) || SecretStringConverter.TakeSawPlainText())
+        var migrated = Current.Migrate();
+        // Write defaults on first run, keep migrations, and re-write if a secret was typed into the file in plain text so it gets encrypted.
+        if (!File.Exists(FilePath) || migrated || SecretStringConverter.TakeSawPlainText())
             Json.WriteAtomic(FilePath, Current);
     }
 

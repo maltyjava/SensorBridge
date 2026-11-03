@@ -10,7 +10,9 @@ namespace SensorBridge.Core.Settings;
 /// </summary>
 public sealed class AppSettings
 {
-    public int SchemaVersion { get; set; } = 1;
+    private const int CurrentSchemaVersion = 2;
+
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     public GeneralSettings General { get; set; } = new();
     public MqttSettings Mqtt { get; set; } = new();
@@ -26,6 +28,19 @@ public sealed class AppSettings
     public AwayModeSettings AwayMode { get; set; } = new();
     public SqmSettings Sqm { get; set; } = new();
     public CoolerSettings Cooler { get; set; } = new();
+
+    /// <summary>Brings settings saved by an older version up to date. Returns true if anything changed.</summary>
+    public bool Migrate()
+    {
+        if (SchemaVersion >= CurrentSchemaVersion) return false;
+        if (SchemaVersion < 2)
+        {
+            foreach (var profile in PowerProfiles.Profiles)
+                profile.GpuPower = PowerProfileSettings.DefaultGpuPower(profile.Name);
+        }
+        SchemaVersion = CurrentSchemaVersion;
+        return true;
+    }
 
     public IEnumerable<string> Validate()
     {
@@ -56,6 +71,8 @@ public sealed class AppSettings
 
         foreach (var p in PowerProfiles.Profiles.Where(p => string.IsNullOrWhiteSpace(p.Name) || string.IsNullOrWhiteSpace(p.Guid)))
             yield return $"Power profiles: '{p.Name}' needs a name and a GUID.";
+        foreach (var p in PowerProfiles.Profiles.Where(p => !string.IsNullOrWhiteSpace(p.GpuPower) && Platform.OmenMon.CommandValue(p.GpuPower) is null))
+            yield return $"Power profiles: '{p.GpuPower}' is not a GPU power level (check '{p.Name}').";
     }
 
     private static IEnumerable<string> Duplicates(IEnumerable<string> names) =>
@@ -295,22 +312,34 @@ public sealed class IdleSettings : FeatureSettings
 
 public sealed class PowerProfileSettings : FeatureSettings
 {
-    [Setting("Power modes", Order = 1, Description = "Windows 11 power mode overlay GUIDs. A GUID prefix is resolved from the registry.")]
+    [Setting("Power modes", Order = 1, Description = "Windows 11 power mode overlay GUIDs. A GUID prefix is resolved from the registry. GPU power is set through OmenMon when the mode changes, and after startup and sleep; leave it empty to not change it.")]
     public List<PowerProfileEntry> Profiles { get; set; } =
     [
-        new() { Name = "Performance", Guid = "ded574b5-45a0-4f42-8737-46345c09c238" },
-        new() { Name = "Balanced", Guid = "00000000-0000-0000-0000-000000000000" },
-        new() { Name = "Eco", Guid = "961cc777-2547-4f9d-8174-7d86181b8a7a" },
+        new() { Name = "Performance", Guid = "ded574b5-45a0-4f42-8737-46345c09c238", GpuPower = DefaultGpuPower("Performance") },
+        new() { Name = "Balanced", Guid = "00000000-0000-0000-0000-000000000000", GpuPower = DefaultGpuPower("Balanced") },
+        new() { Name = "Eco", Guid = "961cc777-2547-4f9d-8174-7d86181b8a7a", GpuPower = DefaultGpuPower("Eco") },
     ];
 
     [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60)]
     public int PollIntervalSeconds { get; set; } = 5;
+
+    [Setting("OmenMon.exe path", Order = 3, Description = "Leave empty to use the copy of OmenMon that's running, or the one last seen running.")]
+    public string OmenMonPath { get; set; } = "";
+
+    internal static string DefaultGpuPower(string modeName) => modeName switch
+    {
+        "Performance" => Platform.OmenMon.ExtraPowerWithBoost,
+        "Balanced" => Platform.OmenMon.ExtraPower,
+        "Eco" => Platform.OmenMon.BasePower,
+        _ => "",
+    };
 }
 
 public sealed class PowerProfileEntry
 {
     [Setting("Name")] public string Name { get; set; } = "";
     [Setting("GUID")] public string Guid { get; set; } = "";
+    [Setting("GPU power"), Choices(ChoiceSources.GpuPowerLevels)] public string GpuPower { get; set; } = "";
 }
 
 public enum SleepMethod { [Description("Sleep (SetSuspendState)")] Native, [Description("Legacy rundll32 (as in 1.x)")] LegacyRundll32 }

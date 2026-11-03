@@ -39,7 +39,7 @@ Behaviour changes from 1.x:
 - **Tray icon**: quick controls for display, audio, power mode, cooler, SQM, away mode and PC power. Double-click to open the window.
 - **Dashboard**: live sensor values and all controls.
 - **Features**: turn whole features on or off. Disabling one removes its entities from Home Assistant.
-- **Settings**: every option, generated from the settings model. Changes apply immediately after **Save**. Use **Move up** and **Move down** to order a list: the display, audio and cooler preset drop-downs in Home Assistant follow that order.
+- **Settings**: every option, generated from the settings model. Changes apply immediately after **Save**. Use **Move up** and **Move down** to order a list: the display, audio and cooler preset drop-downs in Home Assistant follow that order. Each power mode can also set [OmenMon](https://github.com/seakyy/OmenMon-Reborn)'s GPU power.
 - **Sensors**: everything LibreHardwareMonitor reads; tick **Publish** to create a Home Assistant entity for it.
 - **Logs** and **About** (version, updates, data folder).
 

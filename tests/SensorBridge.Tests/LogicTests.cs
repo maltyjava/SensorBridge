@@ -3,8 +3,10 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using SensorBridge.Core.Cooling;
 using SensorBridge.Core.Displays;
+using SensorBridge.Core.Features;
 using SensorBridge.Core.Hardware;
 using SensorBridge.Core.HomeAssistant;
+using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
 
 namespace SensorBridge.Tests;
@@ -553,5 +555,178 @@ public class ListOrderTests
         after.Audio.Sinks.Reverse();
         Assert.False(Json.SameContent(before.Displays, after.Displays));
         Assert.False(Json.SameContent(before.Audio, after.Audio));
+    }
+}
+
+public class OmenMonGpuPowerTests
+{
+    // Captured from OmenMon 1.5.0-reborn on the bedroom PC.
+    private static string Output(string customTgp, string boost) => $"""
+        OmenMon Hardware Monitoring & Control Utility Version 1.5.0-reborn
+        BIOS (-Bios)
+        - GPU Custom Total Graphics Power (cTGP): 0x00 = 0b00000000 = 0 [{customTgp}]
+        - GPU Processing Performance AI Boost (PPAB): 0x01 = 0b00000001 = 1 [{boost}]
+        - GPU Device Power State (DState): 0x01 = 0b00000001 = 1 [D1]
+        - GPU Peak Temperature Sensor Threshold: 0x57 = 0b01010111 = 87 [C]
+        """;
+
+    [Theory]
+    [InlineData("Off", "Off", OmenMon.BasePower)]
+    [InlineData("On", "Off", OmenMon.ExtraPower)]
+    [InlineData("On", "On", OmenMon.ExtraPowerWithBoost)]
+    public void Reads_the_level_from_the_output(string customTgp, string boost, string expected)
+    {
+        Assert.True(OmenMon.TryParseGpuPower(Output(customTgp, boost), out var level));
+        Assert.Equal(expected, level);
+    }
+
+    [Fact]
+    public void Boost_without_custom_tgp_is_not_mistaken_for_a_level()
+    {
+        Assert.True(OmenMon.TryParseGpuPower(Output("Off", "On"), out var level));
+        Assert.Null(level);
+    }
+
+    [Fact]
+    public void An_error_message_is_not_read_as_a_level() =>
+        Assert.False(OmenMon.TryParseGpuPower("OmenMon\nBIOS (-Bios)\nExpected a GPU power preset: Max[imum] | Med[ium]|Mid[dle] | Min[imum]\n", out _));
+
+    [Theory]
+    [InlineData(OmenMon.BasePower, "Min")]
+    [InlineData(OmenMon.ExtraPower, "Med")]
+    [InlineData(OmenMon.ExtraPowerWithBoost, "Max")]
+    [InlineData("Turbo", null)]
+    public void Each_level_has_its_command(string level, string? expected) => Assert.Equal(expected, OmenMon.CommandValue(level));
+
+    [Fact]
+    public void A_missing_configured_path_is_not_replaced_by_another_copy() =>
+        Assert.Null(OmenMon.FindExecutable(@"C:\does\not\exist\OmenMon.exe", ""));
+}
+
+public class GpuPowerSyncTests
+{
+    private static readonly DateTime T0 = new(2026, 11, 3, 3, 0, 0, DateTimeKind.Utc);
+    private readonly List<string> _sent = [];
+    private Exception? _failure;
+    private readonly GpuPowerSync _sync;
+
+    public GpuPowerSyncTests() => _sync = new GpuPowerSync(level =>
+    {
+        if (_failure is not null) throw _failure;
+        _sent.Add(level);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public async Task Sends_at_startup_and_on_a_change_but_not_on_every_refresh()
+    {
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0);
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0.AddSeconds(5));
+        await _sync.SyncAsync("Balanced", OmenMon.ExtraPower, T0.AddSeconds(10));
+        await _sync.SyncAsync("Balanced", OmenMon.ExtraPower, T0.AddHours(1));
+        Assert.Equal([OmenMon.BasePower, OmenMon.ExtraPower], _sent);
+    }
+
+    [Fact]
+    public async Task A_mode_with_no_level_sends_nothing_and_coming_back_sends_again()
+    {
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0);
+        await _sync.SyncAsync("Custom", "", T0.AddSeconds(5));
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0.AddSeconds(10));
+        Assert.Equal([OmenMon.BasePower, OmenMon.BasePower], _sent);
+    }
+
+    [Fact]
+    public async Task Waking_sends_again_after_a_pause()
+    {
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0);
+        _sync.Invalidate(T0.AddSeconds(5));
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0.AddSeconds(1));
+        Assert.Single(_sent);
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0.AddSeconds(6));
+        Assert.Equal(2, _sent.Count);
+    }
+
+    [Fact]
+    public async Task A_failure_is_reported_retried_after_a_minute_and_cleared_by_success()
+    {
+        _failure = new FileNotFoundException("OmenMon wasn't found.");
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0);
+        Assert.Equal("OmenMon wasn't found.", _sync.Error);
+
+        _failure = null;
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0.AddSeconds(30));
+        Assert.Empty(_sent);
+
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0.AddSeconds(61));
+        Assert.Single(_sent);
+        Assert.Null(_sync.Error);
+    }
+
+    [Fact]
+    public async Task Changing_mode_does_not_wait_for_the_retry_of_the_old_one()
+    {
+        _failure = new TimeoutException("No answer");
+        await _sync.SyncAsync("Eco", OmenMon.BasePower, T0);
+
+        _failure = null;
+        await _sync.SyncAsync("Performance", OmenMon.ExtraPowerWithBoost, T0.AddSeconds(5));
+        Assert.Equal([OmenMon.ExtraPowerWithBoost], _sent);
+    }
+
+    [Fact]
+    public async Task Stopping_is_not_reported_as_a_failure()
+    {
+        _failure = new OperationCanceledException();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => _sync.SyncAsync("Eco", OmenMon.BasePower, T0));
+        Assert.Null(_sync.Error);
+    }
+}
+
+public class SettingsMigrationTests
+{
+    [Fact]
+    public void New_settings_have_the_requested_gpu_power_for_each_mode()
+    {
+        var profiles = new AppSettings().PowerProfiles.Profiles.ToDictionary(p => p.Name, p => p.GpuPower);
+        Assert.Equal("Extra Power with Boost", profiles["Performance"]);
+        Assert.Equal("Extra Power", profiles["Balanced"]);
+        Assert.Equal("Base Power", profiles["Eco"]);
+        Assert.False(new AppSettings().Migrate());
+    }
+
+    [Fact]
+    public void Settings_from_an_older_version_get_gpu_power_and_keep_everything_else()
+    {
+        const string old = """
+            { "schemaVersion": 1, "powerProfiles": { "pollIntervalSeconds": 9, "profiles": [
+              { "name": "Performance", "guid": "a" }, { "name": "Balanced", "guid": "b" }, { "name": "Eco", "guid": "c" }, { "name": "Mine", "guid": "d" } ] } }
+            """;
+        var settings = JsonSerializer.Deserialize<AppSettings>(old, Json.Options)!;
+
+        Assert.True(settings.Migrate());
+        Assert.False(settings.Migrate());
+        Assert.Equal(["Extra Power with Boost", "Extra Power", "Base Power", ""], settings.PowerProfiles.Profiles.Select(p => p.GpuPower));
+        Assert.Equal(["a", "b", "c", "d"], settings.PowerProfiles.Profiles.Select(p => p.Guid));
+        Assert.Equal(9, settings.PowerProfiles.PollIntervalSeconds);
+    }
+
+    [Fact]
+    public void A_level_cleared_by_the_user_stays_cleared()
+    {
+        var settings = new AppSettings();
+        settings.PowerProfiles.Profiles[0].GpuPower = "";
+        var reloaded = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings, Json.Options), Json.Options)!;
+
+        Assert.False(reloaded.Migrate());
+        Assert.Equal("", reloaded.PowerProfiles.Profiles[0].GpuPower);
+    }
+
+    [Fact]
+    public void An_unknown_level_is_rejected_when_saving()
+    {
+        var settings = TestSupport.LegacyEquivalent();
+        settings.PowerProfiles.Profiles[0].GpuPower = "Turbo";
+        Assert.Contains(settings.Validate(), e => e.Contains("'Turbo'"));
     }
 }
