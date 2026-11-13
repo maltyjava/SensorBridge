@@ -730,3 +730,32 @@ public class SettingsMigrationTests
         Assert.Contains(settings.Validate(), e => e.Contains("'Turbo'"));
     }
 }
+
+public class DisplayLockTests
+{
+    private static readonly DisplayEntry[] Displays =
+    [
+        new() { Name = "Internal", MonitorId = "BOE0B67" },
+        new() { Name = "Monitor", MonitorId = "XXX3400" },
+        new() { Name = "Virtual", MonitorId = "TCT0270" },
+    ];
+
+    private static MonitorInfo Monitor(string id, bool active, bool available = true) =>
+        new(id, id, id, $@"\?\DISPLAY#{id}#5&1", active, available);
+
+    [Fact]
+    public void Switches_back_when_a_monitor_comes_on_beside_the_away_display() =>
+        Assert.True(DisplayLock.NeedsSwitch(Displays, [Monitor("XXX3400", true), Monitor("TCT0270", true)], Displays[2]));
+
+    [Fact]
+    public void Switches_back_when_a_monitor_replaces_the_away_display() =>
+        Assert.True(DisplayLock.NeedsSwitch(Displays, [Monitor("XXX3400", true), Monitor("TCT0270", false)], Displays[2]));
+
+    [Fact]
+    public void Leaves_it_when_only_the_away_display_is_on() =>
+        Assert.False(DisplayLock.NeedsSwitch(Displays, [Monitor("XXX3400", false), Monitor("TCT0270", true)], Displays[2]));
+
+    [Fact]
+    public void Leaves_it_when_the_away_display_is_not_connected() =>
+        Assert.False(DisplayLock.NeedsSwitch(Displays, [Monitor("XXX3400", true), Monitor("TCT0270", false, available: false)], Displays[2]));
+}

@@ -8,6 +8,9 @@ public sealed partial class AwayLock : ObservableObject
 {
     [ObservableProperty] public partial bool IsActive { get; set; }
 
+    /// <summary>The display away mode keeps on; switched back to whenever Windows turns on another one.</summary>
+    public string? Display { get; set; }
+
     public bool Blocks(string action, ILogger log)
     {
         if (!IsActive) return false;

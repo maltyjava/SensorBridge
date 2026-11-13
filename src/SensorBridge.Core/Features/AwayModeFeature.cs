@@ -30,6 +30,7 @@ public sealed partial class AwayModeFeature(FeatureContext context, DisplayFeatu
     protected override Task OnStopAsync()
     {
         away.IsActive = false;
+        away.Display = null;
         IsOn = false;
         return Task.CompletedTask;
     }
@@ -41,6 +42,7 @@ public sealed partial class AwayModeFeature(FeatureContext context, DisplayFeatu
         {
             _previousDisplay = display.ActiveDisplay;
             _previousSink = audio.CurrentSink;
+            away.Display = s.Display;
             away.IsActive = true;
             IsOn = true;
             Log.LogInformation("Away mode on: display {Display}, audio {Sink}", s.Display, s.AudioSink);
@@ -51,6 +53,7 @@ public sealed partial class AwayModeFeature(FeatureContext context, DisplayFeatu
         else if (!on && IsOn)
         {
             away.IsActive = false;
+            away.Display = null;
             IsOn = false;
             Log.LogInformation("Away mode off");
             if (s.RestoreOnExit)

@@ -20,7 +20,7 @@ public sealed partial class DisplayFeature(
     private DateTime _overrideUntil;
     private int _refreshQueued;
     private bool _laptopChosen;
-    private DateTime _lastLaptopSwitchAt;
+    private DateTime _lastAutoSwitchAt; // last automatic switch (laptop screen or away display)
 
     public override string Id => "displays";
     public override string DisplayName => "Displays";
@@ -63,7 +63,8 @@ public sealed partial class DisplayFeature(
 
     private async Task CheckAsync(bool immediate = false)
     {
-        await KeepLaptopScreenOffAsync();
+        if (away.IsActive) await KeepAwayDisplayAsync();
+        else await KeepLaptopScreenOffAsync();
         await RefreshAsync(immediate);
     }
 
@@ -76,13 +77,32 @@ public sealed partial class DisplayFeature(
         var s = Settings;
         if (string.IsNullOrWhiteSpace(s.LaptopDisplay) || _laptopChosen || away.IsActive) return;
         if (_override is not null && DateTime.UtcNow < _overrideUntil) return; // a switch is still settling
-        if (DateTime.UtcNow - _lastLaptopSwitchAt < TimeSpan.FromSeconds(10)) return;
+        if (DateTime.UtcNow - _lastAutoSwitchAt < TimeSpan.FromSeconds(10)) return;
 
         var replacement = LaptopScreen.Replacement(s.Displays, displays.GetMonitors(), s.LaptopDisplay, s.FallbackDisplay);
         if (replacement is null) return;
-        _lastLaptopSwitchAt = DateTime.UtcNow;
+        _lastAutoSwitchAt = DateTime.UtcNow;
         Log.LogInformation("The laptop screen came on; switching to {Displays}", string.Join(" + ", replacement.Select(d => d.Name)));
         await SetActiveAsync(replacement);
+    }
+
+    /// <summary>
+    /// Away mode locks output to one display, but Windows can still turn others on by itself (e.g. a
+    /// monitor that is switched on gets its old layout back). Switch back to the away display when it does.
+    /// </summary>
+    private async Task KeepAwayDisplayAsync()
+    {
+        var entry = Settings.Displays.FirstOrDefault(d => d.Name.Equals(away.Display, StringComparison.OrdinalIgnoreCase));
+        if (entry is null) return;
+        if (_override is not null && DateTime.UtcNow < _overrideUntil) return; // a switch is still settling
+        if (DateTime.UtcNow - _lastAutoSwitchAt < TimeSpan.FromSeconds(10)) return;
+
+        var monitors = displays.GetMonitors();
+        if (!DisplayLock.NeedsSwitch(Settings.Displays, monitors, entry)) return;
+        _lastAutoSwitchAt = DateTime.UtcNow;
+        var others = Settings.Displays.Where(d => d != entry && monitors.Any(m => m.IsActive && m.Matches(d.MonitorId)));
+        Log.LogInformation("Away mode: {Displays} came on; switching back to {Display}", string.Join(" + ", others.Select(d => d.Name)), entry.Name);
+        await SetActiveAsync([entry], allowFallback: false);
     }
 
     public Task RefreshAsync(bool immediate = false)
