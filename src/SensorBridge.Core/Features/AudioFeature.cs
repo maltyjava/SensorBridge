@@ -9,6 +9,7 @@ namespace SensorBridge.Core.Features;
 public sealed partial class AudioFeature(FeatureContext context, AudioService audio, AwayLock away) : FeatureBase<AudioSettings>(context)
 {
     private int _refreshQueued;
+    private DateTime _lastAwaySwitchAt;
 
     public override string Id => "audio";
     public override string DisplayName => "Audio";
@@ -28,7 +29,7 @@ public sealed partial class AudioFeature(FeatureContext context, AudioService au
     {
         SinkNames = Settings.Sinks.Select(s => s.Name).ToList();
         audio.Changed += OnWindowsChanged;
-        RunEvery(() => TimeSpan.FromSeconds(Settings.PollIntervalSeconds), _ => RefreshAsync(), "Audio refresh");
+        RunEvery(() => TimeSpan.FromSeconds(Settings.PollIntervalSeconds), _ => RunSilentlyAsync(() => CheckAsync()), "Audio refresh");
         return Task.CompletedTask;
     }
 
@@ -46,9 +47,33 @@ public sealed partial class AudioFeature(FeatureContext context, AudioService au
         {
             await Task.Delay(250);
             Interlocked.Exchange(ref _refreshQueued, 0);
-            try { await RefreshAsync(immediate: true); }
+            try { await RunSilentlyAsync(() => CheckAsync(immediate: true)); }
             catch (Exception ex) { Log.LogDebug(ex, "Audio refresh after notification failed"); }
         });
+    }
+
+    private async Task CheckAsync(bool immediate = false)
+    {
+        await KeepAwaySinkAsync();
+        await RefreshAsync(immediate);
+    }
+
+    /// <summary>
+    /// Away mode locks the audio output, but Windows can still change the default by itself (e.g. to a
+    /// monitor's speakers when it is switched on). Switch back to the away output when it does.
+    /// </summary>
+    private async Task KeepAwaySinkAsync()
+    {
+        if (!away.IsActive || away.Sink is not { } name) return;
+        var sink = Settings.Sinks.FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (sink is null || string.IsNullOrWhiteSpace(sink.Match)) return;
+        if (DateTime.UtcNow - _lastAwaySwitchAt < TimeSpan.FromSeconds(10)) return;
+
+        var current = await audio.GetDefaultAsync();
+        if (current is not null && current.Name.Contains(sink.Match, StringComparison.OrdinalIgnoreCase)) return;
+        _lastAwaySwitchAt = DateTime.UtcNow;
+        Log.LogInformation("Away mode: audio output changed to {Device}; switching back to {Sink}", current?.Name ?? "none", sink.Name);
+        await SwitchToAsync(sink);
     }
 
     public async Task RefreshAsync(bool immediate = false)
@@ -77,6 +102,11 @@ public sealed partial class AudioFeature(FeatureContext context, AudioService au
             Log.LogWarning("Unknown audio output {Sink}", sinkName);
             return;
         }
+        await SwitchToAsync(sink);
+    });
+
+    private async Task SwitchToAsync(AudioSinkEntry sink)
+    {
         var devices = await audio.GetDevicesAsync();
         var matches = devices.Where(d => d.Name.Contains(sink.Match, StringComparison.OrdinalIgnoreCase)).ToList();
         var target = matches.FirstOrDefault(d => d.IsActive) ?? matches.FirstOrDefault();
@@ -88,7 +118,7 @@ public sealed partial class AudioFeature(FeatureContext context, AudioService au
         await audio.SetDefaultAsync(target.Id);
         Log.LogInformation("Audio output → {Sink} ({Device})", sink.Name, target.Name);
         await RefreshAsync(immediate: true);
-    });
+    }
 
     public Task SetVolumeAsync(int percent) => RunCommandAsync($"Volume → {percent}%", async () =>
     {

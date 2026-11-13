@@ -384,7 +384,7 @@ public sealed class AwayModeSettings : FeatureSettings
     [Setting("Display", Order = 1), Choices(ChoiceSources.Displays)]
     public string Display { get; set; } = "Virtual";
 
-    [Setting("Audio output", Order = 2), Choices(ChoiceSources.AudioSinks)]
+    [Setting("Audio output", Order = 2, Description = "Only used when the away display has no audio output of its own (set under Displays)."), Choices(ChoiceSources.AudioSinks)]
     public string AudioSink { get; set; } = "Virtual";
 
     [Setting("Mute audio", Order = 3)]

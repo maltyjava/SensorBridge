@@ -759,3 +759,20 @@ public class DisplayLockTests
     public void Leaves_it_when_the_away_display_is_not_connected() =>
         Assert.False(DisplayLock.NeedsSwitch(Displays, [Monitor("XXX3400", true), Monitor("TCT0270", false, available: false)], Displays[2]));
 }
+
+public class AwaySinkTests
+{
+    private static AppSettings Settings(string displaySink) => new()
+    {
+        Displays = { Displays = [new() { Name = "Virtual", MonitorId = "TCT0270", AudioSink = displaySink }] },
+        AwayMode = { Display = "Virtual", AudioSink = "Fallback" },
+    };
+
+    [Fact]
+    public void Uses_the_away_display_audio_output() =>
+        Assert.Equal("Steam", SensorBridge.Core.Features.AwayModeFeature.AwaySink(Settings("Steam")));
+
+    [Fact]
+    public void Falls_back_to_the_away_mode_setting_when_the_display_has_none() =>
+        Assert.Equal("Fallback", SensorBridge.Core.Features.AwayModeFeature.AwaySink(Settings("")));
+}

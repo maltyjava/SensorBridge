@@ -11,6 +11,9 @@ public sealed partial class AwayLock : ObservableObject
     /// <summary>The display away mode keeps on; switched back to whenever Windows turns on another one.</summary>
     public string? Display { get; set; }
 
+    /// <summary>The audio output away mode keeps as the default; switched back to whenever Windows changes it.</summary>
+    public string? Sink { get; set; }
+
     public bool Blocks(string action, ILogger log)
     {
         if (!IsActive) return false;
