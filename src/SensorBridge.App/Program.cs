@@ -6,11 +6,15 @@ using Velopack;
 
 namespace SensorBridge.App;
 
-/// <summary>Command-line options. Run with --help style flags: --data-dir PATH, --minimized, --no-elevate.</summary>
-public sealed record StartupOptions(string? DataDirectory, bool Minimized, bool NoElevate, bool FromTask)
+/// <summary>
+/// Command-line options: --data-dir PATH, --minimized, --no-elevate, and --enable-autostart (used by the
+/// installer's "Start with Windows" option: registers the startup task once SensorBridge is running).
+/// </summary>
+public sealed record StartupOptions(string? DataDirectory, bool Minimized, bool NoElevate, bool FromTask, bool EnableAutostart = false)
 {
     public const string FromTaskFlag = "--from-task";
     public const string NoElevateFlag = "--no-elevate";
+    public const string EnableAutostartFlag = "--enable-autostart";
 
     public static StartupOptions Parse(string[] args)
     {
@@ -18,7 +22,7 @@ public sealed record StartupOptions(string? DataDirectory, bool Minimized, bool 
         for (var i = 0; i < args.Length - 1; i++)
             if (args[i].Equals("--data-dir", StringComparison.OrdinalIgnoreCase)) dataDir = args[i + 1];
         bool Has(string flag) => args.Any(a => a.Equals(flag, StringComparison.OrdinalIgnoreCase));
-        return new StartupOptions(dataDir, Has("--minimized"), Has(NoElevateFlag), Has(FromTaskFlag));
+        return new StartupOptions(dataDir, Has("--minimized"), Has(NoElevateFlag), Has(FromTaskFlag), Has(EnableAutostartFlag));
     }
 }
 

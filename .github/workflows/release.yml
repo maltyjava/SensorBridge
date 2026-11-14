@@ -41,7 +41,16 @@ jobs:
           vpk pack --packId SensorBridge --packVersion ${{ env.VERSION }} --packDir publish --mainExe SensorBridge.exe
           --packTitle SensorBridge --packAuthors "Nalin Mahi" --icon assets/icon.ico --outputDir releases
 
+      - name: Build installer wizard
+        shell: pwsh
+        run: ./installer/build-installer.ps1 -Version ${{ env.VERSION }} -ReleasesDir releases
+
       - name: Upload to GitHub Releases
         run: >
           vpk upload github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }}
           --outputDir releases --publish --releaseName "SensorBridge ${{ env.VERSION }}" --tag ${{ github.ref_name }}
+
+      - name: Upload installer wizard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ${{ github.ref_name }} releases/SensorBridge-Setup.exe --clobber

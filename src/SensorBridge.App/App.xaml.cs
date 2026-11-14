@@ -46,6 +46,9 @@ public partial class App : Application
         _services = ConfigureServices();
         _log = _services.GetRequiredService<ILogger<App>>();
         _log.LogInformation("SensorBridge {Version} starting (elevated: {Elevated}, data: {Data})", AppInfo.Version, Native.IsElevated, AppPaths.DataDirectory);
+        // Read before the hardware monitor opens: LibreHardwareMonitor only picks up PawnIO at startup.
+        if (PawnIo.Status != PawnIoStatus.Ready)
+            _log.LogWarning("PawnIO driver {Status} (installed version: {Version}); CPU temperature and power are unavailable", PawnIo.Status, PawnIo.InstalledVersion?.ToString() ?? "none");
         if (Elevation.LastError is { } elevationError) _log.LogWarning("{Error}", elevationError);
 
         DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -86,8 +89,41 @@ public partial class App : Application
         var host = _services.GetRequiredService<FeatureHost>();
         _ = Task.Run(host.StartAsync);
 
+        if (_options.EnableAutostart) _ = Task.Run(EnableAutostartFromInstaller);
+
         if (firstRun || (!settings.Current.General.StartMinimized && !_options.Minimized && !_options.FromTask))
             ShowMainWindow();
+
+        var pawnIo = _services.GetRequiredService<PawnIoViewModel>();
+        if (pawnIo.ShowBanner && pawnIo.CanInstall && !_options.FromTask)
+        {
+            ShowMainWindow();
+            await pawnIo.PromptAtStartupAsync();
+        }
+        else if (pawnIo.ShowBanner && pawnIo.CanInstall)
+        {
+            tray.Notify(pawnIo.Title, "CPU temperature is unavailable. Open SensorBridge to install the PawnIO driver.");
+        }
+    }
+
+    /// <summary>The installer's "Start with Windows" option. Asks for administrator rights only if not already elevated.</summary>
+    private void EnableAutostartFromInstaller()
+    {
+        var autostart = _services!.GetRequiredService<AutostartService>();
+        if (autostart.IsEnabled) return;
+        if (autostart.Enable()) _log?.LogInformation("Start with Windows turned on by the installer");
+        else _log?.LogWarning("The installer asked to start with Windows, but the startup task couldn't be created");
+    }
+
+    /// <summary>Starts a fresh copy (elevated, if that's how SensorBridge normally runs) and quits this one.</summary>
+    public async Task RestartAsync()
+    {
+        var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        var started = !Native.IsElevated && SettingsStore.Peek().General.RunAsAdministrator
+            ? Elevation.TryRelaunchElevated(args)
+            : Elevation.Relaunch(args);
+        if (started) await QuitAsync();
+        else _log?.LogWarning("Restart failed: {Error}", Elevation.LastError);
     }
 
     private ServiceProvider ConfigureServices()
@@ -122,6 +158,8 @@ public partial class App : Application
         s.AddSingleton<FeatureHost>();
 
         s.AddSingleton<AutostartService>();
+        s.AddSingleton<PawnIoInstaller>();
+        s.AddSingleton<PawnIoViewModel>();
         s.AddSingleton<UpdateService>();
         s.AddSingleton<TrayIcon>();
         s.AddSingleton<MainViewModel>();
@@ -144,6 +182,7 @@ public partial class App : Application
     {
         if (_quitting) return;
         _window ??= CreateWindow();
+        _services!.GetRequiredService<PawnIoViewModel>().Recheck();
         _window.Show();
         if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         _window.Activate();

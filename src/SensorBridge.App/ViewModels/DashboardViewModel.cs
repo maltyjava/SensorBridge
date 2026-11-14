@@ -55,9 +55,11 @@ public sealed partial class DashboardViewModel : ObservableObject
     private readonly Debouncer _speed = new(TimeSpan.FromMilliseconds(400));
     private int _syncing;
 
-    public DashboardViewModel(FeatureHost host, MqttConnection mqtt, HomeAssistantBridge bridge, SettingsStore settings)
+    public DashboardViewModel(FeatureHost host, MqttConnection mqtt, HomeAssistantBridge bridge, SettingsStore settings, PawnIoViewModel pawnIo)
     {
         _settings = settings;
+        PawnIo = pawnIo;
+        settings.Changed += (_, _) => pawnIo.Recheck();
         Mqtt = mqtt;
         Bridge = bridge;
         Hardware = host.Get<HardwareFeature>();
@@ -107,6 +109,7 @@ public sealed partial class DashboardViewModel : ObservableObject
     }
 
     public MqttConnection Mqtt { get; }
+    public PawnIoViewModel PawnIo { get; }
     public HomeAssistantBridge Bridge { get; }
     public HardwareFeature Hardware { get; }
     public DisplayFeature Displays { get; }

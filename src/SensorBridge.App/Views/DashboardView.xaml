@@ -23,6 +23,21 @@
                 </ui:InfoBar.Content>
             </ui:InfoBar>
 
+            <ui:InfoBar Margin="0,8,0,0" DataContext="{Binding PawnIo}" IsOpen="{Binding ShowBanner, Mode=OneWay}" IsClosable="False"
+                        Severity="{Binding Severity}" Title="{Binding Title}" Message="{Binding Message}">
+                <ui:InfoBar.Content>
+                    <StackPanel Orientation="Horizontal">
+                        <ui:Button Content="Install PawnIO" Appearance="Primary" Icon="{ui:SymbolIcon ArrowDownload24}" Command="{Binding InstallCommand}"
+                                   Visibility="{Binding CanInstall, Converter={StaticResource BoolToVisibility}}" />
+                        <ui:Button Content="Restart SensorBridge" Appearance="Primary" Icon="{ui:SymbolIcon ArrowClockwise24}" Command="{Binding RestartCommand}"
+                                   Visibility="{Binding CanRestart, Converter={StaticResource BoolToVisibility}}" />
+                        <ui:Button Margin="8,0,0,0" Content="About PawnIO" Appearance="Transparent" Command="{Binding OpenDownloadPageCommand}" />
+                        <ui:ProgressRing Margin="12,0,0,0" Width="20" Height="20" IsIndeterminate="True"
+                                         Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
+                    </StackPanel>
+                </ui:InfoBar.Content>
+            </ui:InfoBar>
+
             <!--  Sensors  -->
             <StackPanel Visibility="{Binding Hardware.IsRunning, Converter={StaticResource BoolToVisibility}}">
                 <TextBlock Text="Sensors" Style="{StaticResource SectionTitle}" />

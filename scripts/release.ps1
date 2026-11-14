@@ -6,7 +6,8 @@
   ./scripts/release.ps1 -Version 2.0.1
   ./scripts/release.ps1 -Version 2.1.0-beta.1 -Prerelease
 
-  Needs the .NET 10 SDK, the Velopack CLI (dotnet tool install -g vpk) and the GitHub CLI (gh auth login).
+  Needs the .NET 10 SDK, the Velopack CLI (dotnet tool install -g vpk), Inno Setup 6 (winget install JRSoftware.InnoSetup)
+  and the GitHub CLI (gh auth login).
   Commit and push first: the release is created from the current main branch.
 #>
 param(
@@ -41,9 +42,12 @@ $ErrorActionPreference = 'Stop'
 Run vpk @('pack', '--packId', 'SensorBridge', '--packVersion', $Version, '--packDir', 'publish', '--mainExe', 'SensorBridge.exe',
     '--packTitle', 'SensorBridge', '--packAuthors', 'Nalin Mahi', '--icon', 'assets/icon.ico', '--outputDir', 'releases')
 
+# The installer wizard (install folder, Start with Windows, PawnIO) around Velopack's Setup.exe.
+& "$root/installer/build-installer.ps1" -Version $Version -ReleasesDir releases
+
 # Upload only this version's files (plus the updated feed files).
 $files = Get-ChildItem releases -File | Where-Object {
-    $_.Name -like "*$Version*" -or $_.Name -in @('RELEASES', 'releases.win.json', 'assets.win.json', 'SensorBridge-win-Setup.exe', 'SensorBridge-win-Portable.zip')
+    $_.Name -like "*$Version*" -or $_.Name -in @('RELEASES', 'releases.win.json', 'assets.win.json', 'SensorBridge-Setup.exe', 'SensorBridge-win-Setup.exe', 'SensorBridge-win-Portable.zip')
 }
 $ghArgs = @('release', 'create', "v$Version") + $files.FullName + @('--title', "SensorBridge $Version", '--target', 'main', '--generate-notes')
 if ($Prerelease) { $ghArgs += '--prerelease' }

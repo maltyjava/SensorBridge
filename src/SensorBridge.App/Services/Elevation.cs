@@ -28,12 +28,33 @@ public static class Elevation
         return RunAsAdministrator(args);
     }
 
+    /// <summary>
+    /// Starts a new copy with the same rights as this one (it waits for this copy to exit). Pass the
+    /// original arguments; the hand-off flag is added here.
+    /// </summary>
+    public static bool Relaunch(IEnumerable<string> args)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, HandOffArguments(args)) { UseShellExecute = false });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Could not restart: {ex.Message}";
+            return false;
+        }
+    }
+
+    private static string HandOffArguments(IEnumerable<string> args) => string.Join(' ', args
+        .Where(a => !a.Equals(StartupOptions.NoElevateFlag, StringComparison.OrdinalIgnoreCase)
+                    && !a.Equals(StartupOptions.FromTaskFlag, StringComparison.OrdinalIgnoreCase))
+        .Append(StartupOptions.NoElevateFlag)
+        .Select(Quote));
+
     public static bool RunAsAdministrator(IEnumerable<string> args)
     {
-        var arguments = string.Join(' ', args
-            .Where(a => !a.Equals(StartupOptions.NoElevateFlag, StringComparison.OrdinalIgnoreCase))
-            .Append(StartupOptions.NoElevateFlag)
-            .Select(Quote));
+        var arguments = HandOffArguments(args);
         try
         {
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!, arguments) { UseShellExecute = true, Verb = "runas" });

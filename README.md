@@ -12,8 +12,14 @@ Windows PC sensors and controls for Home Assistant over MQTT, in one app with a 
 
 ## Install
 
-1. Download `SensorBridge-win-Setup.exe` from the latest [release](../../releases) and run it. It installs per user (no admin needed) and starts SensorBridge.
-   The installer isn't code-signed, so Windows SmartScreen may ask you to confirm ("More info" → "Run anyway").
+1. Download `SensorBridge-Setup.exe` from the latest [release](../../releases) and run it. The wizard lets you:
+   - choose the install folder (default `%LocalAppData%\SensorBridge`; any empty folder you can write to without admin rights),
+   - turn on **Start with Windows**,
+   - install the [PawnIO](https://pawnio.eu/) driver, which CPU temperature and power need (only offered if it isn't installed).
+
+   It then installs SensorBridge per user and starts it. `SensorBridge-win-Setup.exe` is still published as a one-click installer with no options (`SensorBridge-win-Setup.exe --installto D:\Apps\SensorBridge` picks the folder from the command line).
+   The installers aren't code-signed, so Windows SmartScreen may ask you to confirm ("More info" → "Run anyway").
+   If PawnIO is missing, SensorBridge also offers to install it on startup and on the Dashboard, and restarts itself afterwards (the driver is only picked up when SensorBridge starts).
    On launch SensorBridge asks for administrator rights (needed for some hardware sensors). Once **Start with Windows** is on, it elevates through that task and stops asking.
 2. Open SensorBridge from the tray icon → **Settings**:
    - **MQTT & Home Assistant**: broker, credentials, device ID and name.
@@ -43,7 +49,7 @@ Behaviour changes from 1.x:
 - **Sensors**: everything LibreHardwareMonitor reads; tick **Publish** to create a Home Assistant entity for it.
 - **Logs** and **About** (version, updates, data folder).
 
-Command-line options: `--minimized`, `--no-elevate`, `--data-dir <folder>` (use a separate settings/state/log folder, handy for testing).
+Command-line options: `--minimized`, `--no-elevate`, `--data-dir <folder>` (use a separate settings/state/log folder, handy for testing), `--enable-autostart` (turn on Start with Windows; used by the installer).
 
 ## Development
 
@@ -129,4 +135,6 @@ Bump nothing by hand; installed copies update themselves from GitHub Releases. E
   git push origin v2.0.1
   ```
 - **From this PC** (same output, no Actions minutes needed): `./scripts/release.ps1 -Version 2.0.1`
-  Needs the .NET 10 SDK, the Velopack CLI (`dotnet tool install -g vpk`) and the GitHub CLI (`gh auth login`).
+  Needs the .NET 10 SDK, the Velopack CLI (`dotnet tool install -g vpk`), Inno Setup 6 (`winget install JRSoftware.InnoSetup`) and the GitHub CLI (`gh auth login`).
+
+Both build `SensorBridge-Setup.exe` with `installer/build-installer.ps1`: an Inno Setup wizard (`installer/SensorBridge.iss`) that bundles Velopack's `SensorBridge-win-Setup.exe` and the PawnIO setup, and runs `SensorBridge-win-Setup.exe --silent --installto <folder>`. Velopack still owns the installed app (uninstaller, shortcuts, updates). To update PawnIO, change its version and SHA-256 in `installer/build-installer.ps1` and `src/SensorBridge.App/Services/PawnIoInstaller.cs`.

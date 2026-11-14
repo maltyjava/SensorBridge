@@ -13,6 +13,9 @@ public sealed class RuntimeState
 
     /// <summary>Where OmenMon was last seen running, for when it isn't running yet.</summary>
     public string OmenMonPath { get; set; } = "";
+
+    /// <summary>The user chose "Don't ask again" on the startup prompt to install PawnIO.</summary>
+    public bool PawnIoPromptDismissed { get; set; }
 }
 
 public sealed class CoolerMemory
