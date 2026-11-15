@@ -330,6 +330,69 @@ public class LaptopScreenTests
         Assert.Null(LaptopScreen.Replacement(Displays, [Monitor("BOE0B67", true), Monitor("TCT0270", false)], "", "Virtual"));
 }
 
+public class ActiveDisplayStateTests
+{
+    [Fact]
+    public void Multiple_shows_straight_after_picking_a_display() =>
+        Assert.Equal("Multiple", DisplayFeature.ActiveName(manualMode: true, settling: "TV", on: ["TV"]));
+
+    [Fact]
+    public void A_just_picked_display_shows_while_it_settles() =>
+        Assert.Equal("TV", DisplayFeature.ActiveName(manualMode: false, settling: "TV", on: ["Monitor"]));
+
+    [Theory]
+    [InlineData(new string[0], "None")]
+    [InlineData(new[] { "Monitor" }, "Monitor")]
+    [InlineData(new[] { "Monitor", "TV" }, "Multiple")]
+    public void Otherwise_shows_what_is_on(string[] on, string expected) =>
+        Assert.Equal(expected, DisplayFeature.ActiveName(manualMode: false, settling: null, on: on));
+}
+
+public class MultipleModeTests
+{
+    private static string[]? Plan(bool multiple, string[] on, string target, bool turnOn) =>
+        DisplayFeature.PlanOutputs(multiple, on, target, turnOn)?.ToArray();
+
+    /// <summary>A plan that must change something.</summary>
+    private static string[] Change(bool multiple, string[] on, string target, bool turnOn) =>
+        Assert.IsType<string[]>(Plan(multiple, on, target, turnOn));
+
+    [Fact]
+    public void Without_multiple_turning_a_display_on_shows_it_alone() =>
+        Assert.Equal(["Monitor"], Change(false, ["TV"], "Monitor", turnOn: true));
+
+    [Fact]
+    public void Without_multiple_several_on_collapse_to_the_chosen_one() =>
+        Assert.Equal(["TV"], Change(false, ["Monitor", "TV"], "TV", turnOn: true));
+
+    [Fact]
+    public void With_multiple_a_display_is_added_alongside() =>
+        Assert.Equal(["TV", "Monitor"], Change(true, ["TV"], "Monitor", turnOn: true));
+
+    [Fact]
+    public void With_multiple_an_output_switch_removes_one() =>
+        Assert.Equal(["TV"], Change(true, ["TV", "Monitor"], "Monitor", turnOn: false));
+
+    [Fact]
+    public void The_last_display_on_never_turns_off()
+    {
+        Assert.Null(Plan(true, ["TV"], "TV", turnOn: false));
+        Assert.Null(Plan(false, ["TV"], "TV", turnOn: false));
+    }
+
+    [Fact]
+    public void Adding_one_that_is_already_on_changes_nothing() =>
+        Assert.Null(Plan(true, ["TV", "Monitor"], "Monitor", turnOn: true));
+
+    [Fact]
+    public void Leaving_multiple_keeps_the_display_turned_on_last() =>
+        Assert.Equal("Monitor", DisplayFeature.KeptAfterMultiple(["TV", "Monitor"], "Monitor"));
+
+    [Fact]
+    public void Leaving_multiple_keeps_one_that_is_on_if_the_last_one_was_turned_off() =>
+        Assert.Equal("TV", DisplayFeature.KeptAfterMultiple(["TV"], "Monitor"));
+}
+
 public class SensorWorkerTests
 {
     private static SensorBatch Batch(float value) =>

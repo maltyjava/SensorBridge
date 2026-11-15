@@ -112,14 +112,8 @@ public sealed partial class DisplayFeature(
             d => d.Name,
             d => monitors.Any(m => m.IsActive && m.Matches(d.MonitorId)));
 
-        string active;
-        if (_override is not null && DateTime.UtcNow < _overrideUntil) active = _override;
-        else
-        {
-            _override = null;
-            var on = states.Where(kv => kv.Value).Select(kv => kv.Key).ToList();
-            active = _manualMode ? Multiple : on.Count switch { 0 => "None", 1 => on[0], _ => Multiple };
-        }
+        if (_override is not null && DateTime.UtcNow >= _overrideUntil) _override = null;
+        var active = ActiveName(_manualMode, _override, states.Where(kv => kv.Value).Select(kv => kv.Key).ToList());
 
         ActiveDisplay = active;
         OutputStates = states;
@@ -130,60 +124,118 @@ public sealed partial class DisplayFeature(
         return Task.CompletedTask;
     }
 
-    /// <summary>Shows only the named display ("Multiple" switches to manual mode and changes nothing).</summary>
+    /// <summary>
+    /// What the Active Display select shows. Manual ("Multiple") mode wins, as in 1.x; otherwise a display that was
+    /// just chosen is shown while the switch settles; otherwise whatever is on.
+    /// </summary>
+    internal static string ActiveName(bool manualMode, string? settling, IReadOnlyList<string> on) =>
+        manualMode ? Multiple
+        : settling ?? on.Count switch { 0 => "None", 1 => on[0], _ => Multiple };
+
+    /// <summary>
+    /// Which displays should be on after turning <paramref name="target"/> on or off, or null to change nothing.
+    /// Outside Multiple mode only one display is on: turning one on shows it alone. In Multiple mode a display is
+    /// added alongside the ones already on, or removed from them. At least one display always stays on.
+    /// </summary>
+    internal static IReadOnlyList<string>? PlanOutputs(bool multiple, IReadOnlyList<string> on, string target, bool turnOn)
+    {
+        var isOn = on.Contains(target, StringComparer.OrdinalIgnoreCase);
+        if (turnOn)
+        {
+            if (!multiple) return [target]; // even if it's already the only one: re-applies it and its audio output
+            return isOn ? null : [.. on, target];
+        }
+        if (!isOn) return null;
+        var rest = on.Where(d => !d.Equals(target, StringComparison.OrdinalIgnoreCase)).ToList();
+        return rest.Count == 0 ? null : rest;
+    }
+
+    /// <summary>The display kept when Multiple mode is turned off: the one turned on most recently, if it's still on.</summary>
+    internal static string? KeptAfterMultiple(IReadOnlyList<string> on, string? lastTurnedOn) =>
+        lastTurnedOn is not null && on.Contains(lastTurnedOn, StringComparer.OrdinalIgnoreCase) ? lastTurnedOn : on.FirstOrDefault();
+
+    /// <summary>The configured displays that are on right now, in settings order.</summary>
+    private List<string> DisplaysOn()
+    {
+        var monitors = displays.GetMonitors();
+        return Settings.Displays.Where(d => monitors.Any(m => m.IsActive && m.Matches(d.MonitorId))).Select(d => d.Name).ToList();
+    }
+
+    /// <summary>The display turned on most recently (kept when Multiple mode ends).</summary>
+    private string? _lastTurnedOn;
+
+    /// <summary>
+    /// Picks a display. Outside Multiple mode it is shown alone; in Multiple mode it is added alongside the others.
+    /// "Multiple" turns Multiple mode on (changing nothing on screen), or off again, keeping only the display
+    /// turned on most recently.
+    /// </summary>
     public Task SelectAsync(string name) => RunCommandAsync($"Active display → {name}", async () =>
     {
         if (away.Blocks("display change", Log)) return;
         if (name.Equals(Multiple, StringComparison.OrdinalIgnoreCase))
         {
-            _manualMode = true;
+            _override = null; // stop reporting the display picked just before (it showed instead of "Multiple" for up to 30 s)
+            if (!_manualMode)
+            {
+                _manualMode = true;
+                await RefreshAsync(immediate: true);
+                return;
+            }
+            _manualMode = false;
+            if (KeptAfterMultiple(DisplaysOn(), _lastTurnedOn) is { } kept && Find(kept) is { } keep)
+                await ShowAsync([keep], keep);
             await RefreshAsync(immediate: true);
             return;
         }
-        _manualMode = false;
-        var entry = Find(name);
-        if (entry is null) return;
-        _laptopChosen = IsLaptop(entry);
-
-        if (await SetActiveAsync([entry]))
-        {
-            _override = entry.Name;
-            _overrideUntil = DateTime.UtcNow.AddSeconds(Settings.SwitchSettleSeconds);
-            if (!string.IsNullOrWhiteSpace(entry.AudioSink))
-            {
-                var sink = entry.AudioSink;
-                var delay = Settings.AudioSwitchDelayMs;
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(delay);
-                    await audio.SelectAsync(sink);
-                });
-            }
-        }
-        await RefreshAsync(immediate: true);
+        await TurnOnOrOffAsync(name, turnOn: true);
     });
 
-    /// <summary>Turns one output on or off, leaving the others as they are.</summary>
+    /// <summary>The Output switches: same rules as picking a display, and in Multiple mode they can also remove one.</summary>
     public Task SetOutputAsync(string name, bool on) => RunCommandAsync($"Display {name} → {(on ? "on" : "off")}", async () =>
     {
         if (away.Blocks("display change", Log)) return;
+        await TurnOnOrOffAsync(name, on);
+    });
+
+    private async Task TurnOnOrOffAsync(string name, bool turnOn)
+    {
         var entry = Find(name);
         if (entry is null) return;
 
-        var monitors = displays.GetMonitors();
-        var desired = Settings.Displays
-            .Where(d => d.Name == entry.Name ? on : monitors.Any(m => m.IsActive && m.Matches(d.MonitorId)))
-            .ToList();
-        if (desired.Count == 0)
+        var plan = PlanOutputs(_manualMode, DisplaysOn(), entry.Name, turnOn);
+        if (plan is null)
         {
-            Log.LogWarning("Can't turn off {Display}: it is the only display that's on", name);
+            if (!turnOn) Log.LogInformation("{Display} stays on: it's the only display that's on, or it's already off", entry.Name);
+            await RefreshAsync(immediate: true);
             return;
         }
-        _override = null;
-        _laptopChosen = desired.Any(IsLaptop);
-        await SetActiveAsync(desired);
+        var wanted = plan.Select(Find).OfType<DisplayEntry>().ToList();
+        await ShowAsync(wanted, turnOn ? entry : null);
         await RefreshAsync(immediate: true);
-    });
+    }
+
+    /// <summary>Shows exactly <paramref name="wanted"/>; audio follows <paramref name="turnedOn"/>, the display just turned on.</summary>
+    private async Task ShowAsync(IReadOnlyList<DisplayEntry> wanted, DisplayEntry? turnedOn)
+    {
+        _laptopChosen = wanted.Any(IsLaptop);
+        if (!await SetActiveAsync(wanted)) return;
+
+        // While a single display settles, report it (Windows takes a moment to show the new layout).
+        _override = !_manualMode && wanted.Count == 1 ? wanted[0].Name : null;
+        _overrideUntil = DateTime.UtcNow.AddSeconds(Settings.SwitchSettleSeconds);
+        if (turnedOn is null) return;
+        _lastTurnedOn = turnedOn.Name;
+        if (!string.IsNullOrWhiteSpace(turnedOn.AudioSink))
+        {
+            var sink = turnedOn.AudioSink;
+            var delay = Settings.AudioSwitchDelayMs;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(delay);
+                await audio.SelectAsync(sink);
+            });
+        }
+    }
 
     /// <summary>Used by away mode, which is allowed to change displays while the away lock is on.</summary>
     internal Task ShowOnlyAsync(string name) => RunCommandAsync($"Away mode display → {name}", async () =>
