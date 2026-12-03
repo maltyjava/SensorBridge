@@ -72,7 +72,7 @@
         </DataTemplate>
         <DataTemplate DataType="vm:NumberField">
             <views:FieldCard>
-                <NumericUpDown Width="160" Value="{Binding Number}" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Increment="{Binding Step}" FormatString="{Binding Format}" />
+                <NumericUpDown Width="160" ClipValueToMinMax="True" Value="{Binding Number}" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Increment="{Binding Step}" FormatString="{Binding Format}" />
             </views:FieldCard>
         </DataTemplate>
         <DataTemplate DataType="vm:ChoiceField">

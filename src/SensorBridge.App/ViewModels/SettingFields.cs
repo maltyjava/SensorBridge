@@ -95,7 +95,7 @@ public sealed class NumberField(object t, PropertyInfo p, SettingAttribute a) : 
         {
             if (value is not { } v) return;
             var clamped = Math.Clamp(v, Minimum, Maximum);
-            object result = IsInteger ? (int)Math.Round(clamped) : (double)clamped;
+            object result = IsInteger ? (object)(int)Math.Round(clamped) : (double)clamped; // without the cast both become double
             if (!result.Equals(Read())) Write(result);
         }
     }
