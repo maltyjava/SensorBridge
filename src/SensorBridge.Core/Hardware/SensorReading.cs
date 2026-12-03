@@ -1,6 +1,6 @@
 namespace SensorBridge.Core.Hardware;
 
-/// <summary>One LibreHardwareMonitor sensor value, detached from the library's live objects.</summary>
+/// <summary>One sensor value.</summary>
 public sealed record SensorReading(
     string Id,
     string HardwareId,
@@ -77,7 +77,7 @@ public static class SensorUnits
         _ => "",
     };
 
-    /// <summary>Home Assistant device class for a LibreHardwareMonitor sensor type, if one fits.</summary>
+    /// <summary>Home Assistant device class for a sensor type, if one fits.</summary>
     public static string? DeviceClassFor(string sensorType) => sensorType switch
     {
         "Temperature" => "temperature",

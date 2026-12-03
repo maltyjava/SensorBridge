@@ -1,0 +1,283 @@
+using System.Diagnostics;
+using System.Globalization;
+using SensorBridge.Core.Settings;
+
+namespace SensorBridge.Core.Hardware;
+
+/// <summary>
+/// Reads the kernel's own sensor files (hwmon, RAPL, DRM, cpufreq) and NVML. Sensors get the names
+/// LibreHardwareMonitor uses on Windows, so <see cref="LegacySensorMapper"/> works the same for both.
+/// </summary>
+internal sealed class CoreSource : ISensorSource
+{
+    private readonly HardwareSettings _cfg;
+    private readonly string _root;
+    private readonly bool _nvml;
+    private readonly IReadOnlyList<(IntPtr Device, string Name)> _nvidia;
+    private readonly Dictionary<string, (double Value, long At)> _counters = [];
+    private readonly Dictionary<string, (long Idle, long Total)> _cpuTimes = [];
+    private readonly string _cpuName;
+    private readonly string _cpuId;
+
+    public CoreSource(HardwareSettings cfg, string root = "/")
+    {
+        _cfg = cfg;
+        _root = root;
+        var info = Sys.Lines(Path.Combine(root, "proc/cpuinfo"));
+        _cpuName = Field(info, "model name") ?? "CPU";
+        _cpuId = (Field(info, "vendor_id") ?? "").Contains("AMD") ? "/amdcpu/0" : "/intelcpu/0";
+        _nvml = cfg.Gpu && root == "/" && Nvml.Init();
+        _nvidia = _nvml ? Nvml.Devices() : [];
+    }
+
+    private static string? Field(IEnumerable<string> lines, string name) =>
+        lines.FirstOrDefault(l => l.StartsWith(name))?.Split(':', 2).ElementAtOrDefault(1)?.Trim();
+
+    public int DeviceCount { get; private set; }
+
+    public string Describe() => string.Join(", ", new[] { _cpuName }.Concat(_nvidia.Select(n => n.Name)));
+
+    public SensorBatch Read()
+    {
+        var r = new List<SensorReading>();
+        if (_cfg.Cpu) ReadCpu(r);
+        if (_cfg.Gpu) ReadGpu(r);
+        if (_cfg.Memory) ReadMemory(r);
+        if (_cfg.Motherboard) ReadOtherHwmon(r);
+        DeviceCount = r.Select(x => x.HardwareId).Distinct().Count();
+        return new SensorBatch(r, []);
+    }
+
+    private string P(string path) => Path.Combine(_root, path);
+
+    private static void Add(List<SensorReading> r, string hwId, string hw, string hwType, string name, string type, double? value)
+    {
+        var id = $"{hwId}/{type.ToLowerInvariant()}/{name.ToLowerInvariant().Replace(' ', '-').Replace("#", "")}";
+        if (r.Any(x => x.Id == id)) id += $"-{r.Count(x => x.Id.StartsWith(id, StringComparison.Ordinal)) + 1}";
+        r.Add(new SensorReading(id, hwId, hw, hwType, name, type, (float?)value));
+    }
+
+    private void ReadCpu(List<SensorReading> r)
+    {
+        void Cpu(string name, string type, double? value) => Add(r, _cpuId, _cpuName, "Cpu", name, type, value);
+
+        foreach (var dir in Sys.Dirs(P("sys/class/hwmon")))
+        {
+            var chip = Sys.Text(Path.Combine(dir, "name"));
+            if (chip is not ("coretemp" or "k10temp" or "zenpower")) continue;
+            var cores = new List<double>();
+            foreach (var (label, value) in Temps(dir))
+            {
+                var name = label.StartsWith("Package") ? "CPU Package"
+                    : label.StartsWith("Core ") ? $"Core #{label[5..]}"
+                    : label.StartsWith("Tccd") ? $"CCD #{label[4..]}" : label;
+                if (name.StartsWith("Core #") || name.StartsWith("CCD #")) cores.Add(value);
+                Cpu(name, "Temperature", value);
+            }
+            if (cores.Count > 0)
+            {
+                Cpu("Core Max", "Temperature", cores.Max());
+                Cpu("Core Average", "Temperature", cores.Average());
+            }
+        }
+
+        foreach (var dir in Sys.Dirs(P("sys/class/powercap")).Where(d => Path.GetFileName(d).StartsWith("intel-rapl:")))
+        {
+            var zone = Sys.Text(Path.Combine(dir, "name"));
+            // "psys" is the whole machine, not the CPU.
+            var name = zone switch
+            {
+                "core" => "CPU Cores", "uncore" => "CPU Graphics", "dram" => "Memory", "psys" => "Platform",
+                _ when zone.StartsWith("package") => "CPU Package", _ => null,
+            };
+            if (name is null || Sys.Number(Path.Combine(dir, "energy_uj")) is not { } energy) continue;
+            var range = Sys.Number(Path.Combine(dir, "max_energy_range_uj")) ?? 0;
+            if (Rate(dir, energy, range) is { } uj) Cpu(name, "Power", uj / 1e6);
+        }
+
+        var stat = Sys.Lines(P("proc/stat")).TakeWhile(l => l.StartsWith("cpu"));
+        foreach (var line in stat)
+        {
+            var key = line.Split(' ')[0];
+            var now = Platform.Native.ParseCpuTimes(line);
+            if (_cpuTimes.TryGetValue(key, out var before) && now.Total > before.Total)
+            {
+                var load = Math.Clamp(100 * (1.0 - (double)(now.Idle - before.Idle) / (now.Total - before.Total)), 0, 100);
+                Cpu(key == "cpu" ? "CPU Total" : $"CPU Thread #{int.Parse(key[3..], CultureInfo.InvariantCulture) + 1}", "Load", load);
+            }
+            _cpuTimes[key] = now;
+        }
+
+        foreach (var dir in Sys.Dirs(P("sys/devices/system/cpu")).Where(d => Path.GetFileName(d) is var n && n.StartsWith("cpu") && n.Length > 3 && n[3..].All(char.IsDigit)))
+        {
+            if (Sys.Number(Path.Combine(dir, "cpufreq/scaling_cur_freq")) is { } khz)
+                Cpu($"CPU Thread #{int.Parse(Path.GetFileName(dir)[3..], CultureInfo.InvariantCulture) + 1}", "Clock", khz / 1000);
+        }
+    }
+
+    private void ReadGpu(List<SensorReading> r)
+    {
+        for (var i = 0; i < _nvidia.Count; i++)
+            foreach (var (name, type, value) in Nvml.Read(_nvidia[i].Device))
+                Add(r, $"/gpu-nvidia/{i}", _nvidia[i].Name, "GpuNvidia", name, type, value);
+
+        foreach (var card in Sys.Dirs(P("sys/class/drm")).Where(d => Path.GetFileName(d) is var n && n.StartsWith("card") && !n.Contains('-')))
+        {
+            var index = Path.GetFileName(card)[4..];
+            switch (Sys.Text(Path.Combine(card, "device/vendor")))
+            {
+                case "0x8086": ReadIntel(r, card, index); break;
+                case "0x1002": ReadAmd(r, card, index); break;
+            }
+        }
+    }
+
+    private void ReadIntel(List<SensorReading> r, string card, string index)
+    {
+        void Gpu(string name, string type, double? value) => Add(r, $"/gpu-intel/{index}", "Intel Graphics", "GpuIntel", name, type, value);
+
+        // The GPU is busy whenever it isn't in its RC6 sleep state.
+        if (Sys.Number(Path.Combine(card, "gt/gt0/rc6_residency_ms")) is { } rc6 && Rate(card + "/rc6", rc6, 0) is { } msPerSecond)
+            Gpu("GPU Core", "Load", Math.Clamp(100 - msPerSecond / 10, 0, 100));
+        if (Sys.Number(Path.Combine(card, "gt_act_freq_mhz")) is { } mhz) Gpu("GPU Core", "Clock", mhz);
+        foreach (var hwmon in Sys.Dirs(Path.Combine(card, "device/hwmon")))
+        {
+            foreach (var (_, value) in Temps(hwmon)) Gpu("GPU Core", "Temperature", value);
+            if (Sys.Number(Path.Combine(hwmon, "energy1_input")) is { } uj && Rate(hwmon, uj, 0) is { } watts) Gpu("GPU Power", "Power", watts / 1e6);
+        }
+    }
+
+    private void ReadAmd(List<SensorReading> r, string card, string index)
+    {
+        void Gpu(string name, string type, double? value) => Add(r, $"/gpu-amd/{index}", "AMD Graphics", "GpuAmd", name, type, value);
+
+        var device = Path.Combine(card, "device");
+        if (Sys.Number(Path.Combine(device, "gpu_busy_percent")) is { } busy) Gpu("GPU Core", "Load", busy);
+        if (Sys.Number(Path.Combine(device, "mem_info_vram_used")) is { } used) Gpu("GPU Memory Used", "SmallData", used / 1048576);
+        if (Sys.Number(Path.Combine(device, "mem_info_vram_total")) is { } total) Gpu("GPU Memory Total", "SmallData", total / 1048576);
+        foreach (var hwmon in Sys.Dirs(Path.Combine(device, "hwmon")))
+        {
+            foreach (var (label, value) in Temps(hwmon)) Gpu(label == "edge" ? "GPU Core" : $"GPU {label}", "Temperature", value);
+            if ((Sys.Number(Path.Combine(hwmon, "power1_average")) ?? Sys.Number(Path.Combine(hwmon, "power1_input"))) is { } uw) Gpu("GPU Package", "Power", uw / 1e6);
+            if (Sys.Number(Path.Combine(hwmon, "freq1_input")) is { } hz) Gpu("GPU Core", "Clock", hz / 1e6);
+            if (Sys.Number(Path.Combine(hwmon, "pwm1")) is { } pwm) Gpu("GPU Fan", "Control", pwm / 2.55);
+        }
+    }
+
+    private void ReadMemory(List<SensorReading> r)
+    {
+        void Memory(string name, string type, double value) => Add(r, "/ram", "Generic Memory", "Memory", name, type, value);
+        var (total, available) = Platform.Native.ParseMemInfo(Sys.Lines(P("proc/meminfo")));
+        if (total == 0) return;
+        const double gib = 1024d * 1024 * 1024;
+        Memory("Memory Used", "Data", (total - available) / gib);
+        Memory("Memory Available", "Data", available / gib);
+        Memory("Memory", "Load", 100.0 * (total - available) / total);
+    }
+
+    /// <summary>Everything in hwmon that isn't a CPU, GPU or drive: fans, voltages, battery, memory modules…</summary>
+    private void ReadOtherHwmon(List<SensorReading> r)
+    {
+        foreach (var dir in Sys.Dirs(P("sys/class/hwmon")))
+        {
+            var chip = Sys.Text(Path.Combine(dir, "name"));
+            if (chip is "coretemp" or "k10temp" or "zenpower" or "nvme" or "drivetemp" or "amdgpu" or "i915" or "xe" or "") continue;
+            void Board(string name, string type, double value) =>
+                Add(r, $"/motherboard/{chip}", chip, "Motherboard", name, type, value);
+            foreach (var (label, value) in Temps(dir)) Board(label, "Temperature", value);
+            foreach (var (prefix, type, scale) in new[] { ("fan", "Fan", 1.0), ("in", "Voltage", 1e-3), ("curr", "Current", 1e-3), ("power", "Power", 1e-6) })
+                foreach (var (label, value) in Inputs(dir, prefix)) Board(label, type, value * scale);
+        }
+    }
+
+    private static IEnumerable<(string Label, double Value)> Temps(string dir) => Inputs(dir, "temp").Select(t => (t.Label, t.Value / 1000));
+
+    private static IEnumerable<(string Label, double Value)> Inputs(string dir, string prefix)
+    {
+        for (var i = 0; i <= 256; i++)
+        {
+            if (!File.Exists(Path.Combine(dir, $"{prefix}{i}_input"))) continue;
+            if (Sys.Number(Path.Combine(dir, $"{prefix}{i}_input")) is not { } value) continue;
+            var label = Sys.Text(Path.Combine(dir, $"{prefix}{i}_label"));
+            yield return (label.Length > 0 ? label : $"{char.ToUpperInvariant(prefix[0])}{prefix[1..]} #{i}", value);
+        }
+    }
+
+    /// <summary>Change per second of a counter, allowing for it wrapping at <paramref name="range"/>. Null the first time.</summary>
+    private double? Rate(string key, double value, double range)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var known = _counters.TryGetValue(key, out var before);
+        _counters[key] = (value, now);
+        return known ? RatePerSecond(before.Value, value, range, Stopwatch.GetElapsedTime(before.At, now).TotalSeconds) : null;
+    }
+
+    internal static double? RatePerSecond(double before, double now, double range, double seconds)
+    {
+        if (seconds <= 0) return null;
+        var delta = now - before;
+        if (delta < 0 && range > 0) delta += range;
+        return delta < 0 ? null : delta / seconds;
+    }
+
+    public void Dispose()
+    {
+        if (_nvml) Nvml.Shutdown();
+    }
+}
+
+/// <summary>NVMe/SATA temperatures (hwmon) and free space per drive.</summary>
+internal sealed class DriveSource(HardwareSettings cfg, Func<IReadOnlyList<DiskInfo>> disks, string root = "/") : ISensorSource
+{
+    public int DeviceCount { get; private set; }
+
+    public SensorBatch Read()
+    {
+        if (!cfg.Storage) return new SensorBatch([], []);
+        var readings = new List<SensorReading>();
+        var found = new List<string>();
+        foreach (var dir in Sys.Dirs(Path.Combine(root, "sys/class/hwmon")))
+        {
+            if (Sys.Text(Path.Combine(dir, "name")) is not ("nvme" or "drivetemp")) continue;
+            // "device" is a link to …/nvme/nvme0 (or the SCSI disk for drivetemp).
+            var target = new DirectoryInfo(Path.Combine(dir, "device")).ResolveLinkTarget(true)?.Name ?? Path.GetFileName(dir);
+            var id = target.StartsWith("nvme") ? $"/nvme/{target[4..]}" : $"/hdd/{target.Replace(':', '-')}";
+            var model = Sys.Text(Path.Combine(dir, "device/model"));
+            if (model.Length == 0) model = target;
+            found.Add(id);
+            for (var i = 1; i <= 16; i++)
+            {
+                if (Sys.Number(Path.Combine(dir, $"temp{i}_input")) is not { } milli) continue;
+                var label = Sys.Text(Path.Combine(dir, $"temp{i}_label"));
+                readings.Add(new SensorReading($"{id}/temperature/{i}", id, model, "Storage",
+                    label == "Composite" ? "Composite Temperature" : label.Length > 0 ? label : $"Temperature #{i}", "Temperature", (float)(milli / 1000)));
+            }
+        }
+        var spaces = disks().Select(d => new LegacySensorMapper.DriveSpace(d.Key, d.Model, d.FreeGb)).ToList();
+        DeviceCount = found.Union(spaces.Select(s => s.Key)).Count();
+        return new SensorBatch(readings, spaces);
+    }
+
+    public void Dispose() { }
+}
+
+/// <summary>Reading small kernel files, which come and go and can refuse access.</summary>
+internal static class Sys
+{
+    public static string Text(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllText(path).Trim() : ""; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    public static double? Number(string path) =>
+        double.TryParse(Text(path), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
+
+    public static string[] Lines(string path) => Text(path).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    public static IEnumerable<string> Dirs(string path)
+    {
+        try { return Directory.Exists(path) ? Directory.GetDirectories(path).Order(StringComparer.Ordinal).ToList() : []; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+}

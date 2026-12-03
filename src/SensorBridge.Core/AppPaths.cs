@@ -6,7 +6,7 @@ public static class AppPaths
 {
     private static string? _dataDirectory;
 
-    /// <summary>Settings, state and logs. Defaults to %AppData%\SensorBridge; override with --data-dir.</summary>
+    /// <summary>Settings, state and logs. Defaults to ~/.config/SensorBridge; override with --data-dir.</summary>
     public static string DataDirectory => _dataDirectory ??= Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SensorBridge");
 

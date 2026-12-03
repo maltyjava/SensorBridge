@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace SensorBridge.Core.Cooling;
 
 /// <summary>
-/// HID connection to the cooler. The handle is dropped whenever Windows reports a USB device change
+/// HID connection to the cooler. The handle is dropped whenever the system reports a USB device change
 /// (e.g. re-enumeration after sleep), so commands never go to a dead handle.
 /// </summary>
 public sealed class CoolerDevice : IDisposable
@@ -17,6 +17,7 @@ public sealed class CoolerDevice : IDisposable
     private int _reportLength = 9;
     private volatile bool _stale;
     private bool _loggedMissing;
+    private bool _loggedBlocked;
 
     public CoolerDevice(int vendorId, int productId, ILogger log)
     {
@@ -101,7 +102,8 @@ public sealed class CoolerDevice : IDisposable
         }
         if (!device.TryOpen(out var stream))
         {
-            _log.LogWarning("Cooler found but could not be opened");
+            if (!_loggedBlocked) _log.LogWarning("Cooler found but could not be opened; use Grant access on the Dashboard");
+            _loggedBlocked = true;
             return false;
         }
         stream.ReadTimeout = 1000;
@@ -110,6 +112,7 @@ public sealed class CoolerDevice : IDisposable
         _reportLength = Math.Max(9, SafeFeatureLength(device));
         if (_loggedMissing) _log.LogInformation("Cooler connected");
         _loggedMissing = false;
+        _loggedBlocked = false;
         return true;
     }
 

@@ -6,20 +6,22 @@ using System.Text.Json.Serialization;
 namespace SensorBridge.Core.Settings;
 
 /// <summary>
-/// Stores secrets encrypted with Windows DPAPI (current user) as "dpapi:&lt;base64&gt;".
+/// Stores secrets encrypted with a per-user key (see <see cref="SecretKey"/>) as "aes:&lt;base64&gt;".
 /// Plain-text values are accepted on read (e.g. a hand-edited file) and encrypted on the next save.
 /// </summary>
 public sealed class SecretStringConverter : JsonConverter<string>
 {
-    private const string Prefix = "dpapi:";
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("SensorBridge.v2");
+    private const string Prefix = "aes:";
+
+    /// <summary>Encrypted by Windows; only Windows can read it, so the secret has to be re-entered.</summary>
+    private const string WindowsPrefix = "dpapi:";
 
     [ThreadStatic] private static bool _sawPlainText;
     [ThreadStatic] private static int _inMemory;
 
     /// <summary>
     /// While the returned scope is open, secrets are written and read unencrypted on this thread. Used for
-    /// in-memory copies and comparisons: DPAPI output differs every time, so encrypted JSON can't be compared.
+    /// in-memory copies and comparisons: encrypted output differs every time, so encrypted JSON can't be compared.
     /// </summary>
     public static IDisposable InMemory()
     {
@@ -50,6 +52,7 @@ public sealed class SecretStringConverter : JsonConverter<string>
     public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         var raw = reader.GetString() ?? "";
+        if (raw.StartsWith(WindowsPrefix, StringComparison.Ordinal)) return "";
         if (!raw.StartsWith(Prefix, StringComparison.Ordinal))
         {
             if (raw.Length > 0 && _inMemory == 0) _sawPlainText = true;
@@ -57,12 +60,12 @@ public sealed class SecretStringConverter : JsonConverter<string>
         }
         try
         {
-            var bytes = ProtectedData.Unprotect(Convert.FromBase64String(raw[Prefix.Length..]), Entropy, DataProtectionScope.CurrentUser);
+            var bytes = SecretKey.Unprotect(Convert.FromBase64String(raw[Prefix.Length..]));
             return Encoding.UTF8.GetString(bytes);
         }
-        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        catch (Exception ex) when (ex is CryptographicException or FormatException or IOException or UnauthorizedAccessException)
         {
-            // Encrypted by another Windows user or machine: the secret has to be re-entered.
+            // Encrypted with another key: the secret has to be re-entered.
             return "";
         }
     }
@@ -74,7 +77,7 @@ public sealed class SecretStringConverter : JsonConverter<string>
             writer.WriteStringValue(value);
             return;
         }
-        var cipher = ProtectedData.Protect(Encoding.UTF8.GetBytes(value), Entropy, DataProtectionScope.CurrentUser);
+        var cipher = SecretKey.Protect(Encoding.UTF8.GetBytes(value));
         writer.WriteStringValue(Prefix + Convert.ToBase64String(cipher));
     }
 }

@@ -1,21 +1,22 @@
+using Avalonia.Controls;
 using SensorBridge.App.ViewModels;
 
 namespace SensorBridge.App.Views;
 
-public partial class LogsView
+public partial class LogsView : UserControl
 {
     private LogsViewModel? _subscribed;
 
     public LogsView()
     {
         InitializeComponent();
-        Loaded += (_, _) =>
+        AttachedToVisualTree += (_, _) =>
         {
             _subscribed = DataContext as LogsViewModel;
             if (_subscribed is not null) _subscribed.LinesAdded += ScrollToEnd;
             ScrollToEnd();
         };
-        Unloaded += (_, _) =>
+        DetachedFromVisualTree += (_, _) =>
         {
             if (_subscribed is not null) _subscribed.LinesAdded -= ScrollToEnd;
             _subscribed = null;
@@ -24,7 +25,6 @@ public partial class LogsView
 
     private void ScrollToEnd()
     {
-        if (DataContext is not LogsViewModel { AutoScroll: true } || Lines.Items.Count == 0) return;
-        Lines.ScrollIntoView(Lines.Items[^1]);
+        if (DataContext is LogsViewModel { AutoScroll: true, View.Count: > 0 } vm) Lines.ScrollIntoView(vm.View.Count - 1);
     }
 }

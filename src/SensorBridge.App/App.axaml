@@ -1,0 +1,95 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:SensorBridge.App.ViewModels"
+             xmlns:views="clr-namespace:SensorBridge.App.Views"
+             x:Class="SensorBridge.App.App"
+             Name="SensorBridge">
+    <Application.Resources>
+        <views:BoolToText x:Key="BoolToText" />
+        <views:EqualsText x:Key="EqualsText" />
+        <views:StateToBrush x:Key="StateToBrush" />
+        <views:CoolerSummary x:Key="CoolerSummary" />
+    </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="28" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,0,0,16" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,20,0,10" />
+        </Style>
+        <Style Selector="TextBlock.card">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+        <Style Selector="TextBlock.caption">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Opacity" Value="0.7" />
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+        <Style Selector="Border.warning">
+            <Setter Property="BorderBrush" Value="#D29922" />
+        </Style>
+        <Style Selector="ToggleSwitch">
+            <Setter Property="OnContent" Value="" />
+            <Setter Property="OffContent" Value="" />
+            <Setter Property="MinWidth" Value="0" />
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+    </Application.Styles>
+
+    <Application.DataTemplates>
+        <DataTemplate DataType="vm:DashboardViewModel"><views:DashboardView /></DataTemplate>
+        <DataTemplate DataType="vm:FeaturesViewModel"><views:FeaturesView /></DataTemplate>
+        <DataTemplate DataType="vm:SettingsViewModel"><views:SettingsView /></DataTemplate>
+        <DataTemplate DataType="vm:SensorsViewModel"><views:SensorsView /></DataTemplate>
+        <DataTemplate DataType="vm:LogsViewModel"><views:LogsView /></DataTemplate>
+        <DataTemplate DataType="vm:AboutViewModel"><views:AboutView /></DataTemplate>
+
+        <!--  Settings fields: one template per field type, picked automatically.  -->
+        <DataTemplate DataType="vm:BoolField">
+            <views:FieldCard><ToggleSwitch IsChecked="{Binding IsOn}" /></views:FieldCard>
+        </DataTemplate>
+        <DataTemplate DataType="vm:TextField">
+            <views:FieldCard>
+                <TextBox Width="320" Text="{Binding Text}" PasswordChar="{Binding PasswordChar}" />
+            </views:FieldCard>
+        </DataTemplate>
+        <DataTemplate DataType="vm:NumberField">
+            <views:FieldCard>
+                <NumericUpDown Width="160" Value="{Binding Number}" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Increment="{Binding Step}" FormatString="{Binding Format}" />
+            </views:FieldCard>
+        </DataTemplate>
+        <DataTemplate DataType="vm:ChoiceField">
+            <views:FieldCard>
+                <Panel Width="260">
+                    <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Selected}" IsVisible="{Binding IsEnum}" />
+                    <ComboBox ItemsSource="{Binding Options}" IsEditable="True" Text="{Binding Selected}" IsVisible="{Binding !IsEnum}" />
+                </Panel>
+            </views:FieldCard>
+        </DataTemplate>
+        <DataTemplate DataType="vm:StringListField">
+            <views:FieldCard Wide="True">
+                <TextBox Text="{Binding Text, UpdateSourceTrigger=LostFocus}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="70" />
+            </views:FieldCard>
+        </DataTemplate>
+        <DataTemplate DataType="vm:TableField">
+            <views:FieldCard Wide="True"><views:TableEditor /></views:FieldCard>
+        </DataTemplate>
+    </Application.DataTemplates>
+</Application>

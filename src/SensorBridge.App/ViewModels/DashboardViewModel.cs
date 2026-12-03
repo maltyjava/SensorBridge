@@ -2,12 +2,10 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using SensorBridge.App.Services;
 using SensorBridge.Core.Features;
 using SensorBridge.Core.Hardware;
 using SensorBridge.Core.HomeAssistant;
 using SensorBridge.Core.Mqtt;
-using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
 
 namespace SensorBridge.App.ViewModels;
@@ -46,7 +44,7 @@ public sealed partial class OutputToggle(string name, Func<bool, Task> change) :
 
 /// <summary>
 /// The dashboard: live sensor values and the same controls as Home Assistant. Controls are two-way:
-/// changes made elsewhere (Home Assistant, tray, Windows) are reflected here and vice versa.
+/// changes made elsewhere (Home Assistant, tray, the desktop) are reflected here and vice versa.
 /// </summary>
 public sealed partial class DashboardViewModel : ObservableObject
 {
@@ -55,11 +53,11 @@ public sealed partial class DashboardViewModel : ObservableObject
     private readonly Debouncer _speed = new(TimeSpan.FromMilliseconds(400));
     private int _syncing;
 
-    public DashboardViewModel(FeatureHost host, MqttConnection mqtt, HomeAssistantBridge bridge, SettingsStore settings, PawnIoViewModel pawnIo)
+    public DashboardViewModel(FeatureHost host, MqttConnection mqtt, HomeAssistantBridge bridge, SettingsStore settings, HardwareAccessViewModel access)
     {
         _settings = settings;
-        PawnIo = pawnIo;
-        settings.Changed += (_, _) => pawnIo.Recheck();
+        Access = access;
+        settings.Changed += (_, _) => _ = access.RecheckAsync();
         Mqtt = mqtt;
         Bridge = bridge;
         Hardware = host.Get<HardwareFeature>();
@@ -109,7 +107,7 @@ public sealed partial class DashboardViewModel : ObservableObject
     }
 
     public MqttConnection Mqtt { get; }
-    public PawnIoViewModel PawnIo { get; }
+    public HardwareAccessViewModel Access { get; }
     public HomeAssistantBridge Bridge { get; }
     public HardwareFeature Hardware { get; }
     public DisplayFeature Displays { get; }
@@ -127,7 +125,6 @@ public sealed partial class DashboardViewModel : ObservableObject
     public ObservableCollection<OutputToggle> Outputs { get; } = [];
 
     public string DeviceName => _settings.Current.Mqtt.DeviceName;
-    public bool IsElevated => Native.IsElevated;
 
     public string ConnectionText => Bridge.InPowerTransition ? "Offline for sleep/shutdown" : Mqtt.StatusText;
 
@@ -211,13 +208,6 @@ public sealed partial class DashboardViewModel : ObservableObject
     {
         if (await Ui.ConfirmAsync("Shut down PC", $"Shut down in {_settings.Current.PcPower.ShutdownDelaySeconds} seconds?", "Shut down"))
             Ui.Fire(Pc.ShutdownAsync, "Shutdown");
-    }
-
-    [RelayCommand]
-    private async Task RestartAsAdmin()
-    {
-        // The elevated copy waits for this one to exit before taking over.
-        if (Elevation.RunAsAdministrator([])) await ((App)System.Windows.Application.Current).QuitAsync();
     }
 
     private void SyncOutputs()

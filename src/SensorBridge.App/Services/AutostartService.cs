@@ -1,158 +1,63 @@
-using System.Diagnostics;
-using System.IO;
-using System.Security;
-using System.Text;
-using System.Xml.Linq;
 using SensorBridge.Core.Platform;
 
 namespace SensorBridge.App.Services;
 
-/// <summary>
-/// "Start with Windows" via a Task Scheduler logon task that runs with highest privileges, so the
-/// app starts elevated without a UAC prompt. The task is also used to elevate manual launches.
-/// </summary>
+/// <summary>"Start at sign-in" via a systemd user service that belongs to the graphical session.</summary>
 public sealed class AutostartService
 {
-    public const string TaskName = "SensorBridge";
+    private const string Unit = "sensorbridge.service";
 
-    public bool IsEnabled => TaskTargetsThisApp();
+    private static string UnitFile => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "systemd/user", Unit);
 
-    /// <summary>A task named SensorBridge exists but runs something else (e.g. the old Python version).</summary>
-    public bool TaskPointsElsewhere => TaskCommand() is { } cmd && !SamePath(cmd, Environment.ProcessPath);
+    /// <summary>The AppImage itself when running from one: its contents are mounted somewhere else every time.</summary>
+    public static string Executable => Environment.GetEnvironmentVariable("APPIMAGE") is { Length: > 0 } image ? image : Environment.ProcessPath!;
 
-    public static string? TaskCommand()
-    {
-        var (code, output) = Schtasks("/query", "/tn", TaskName, "/xml");
-        if (code != 0) return null;
-        try
-        {
-            var doc = XDocument.Parse(output);
-            XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
-            return doc.Descendants(ns + "Command").FirstOrDefault()?.Value.Trim().Trim('"');
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    public bool IsEnabled => IsLinked && !PointsElsewhere;
 
-    public static bool TaskTargetsThisApp() => TaskCommand() is { } cmd && SamePath(cmd, Environment.ProcessPath);
+    /// <summary>The service exists but starts another copy of SensorBridge.</summary>
+    public bool TaskPointsElsewhere => IsLinked && PointsElsewhere;
 
-    public static bool RunTask() => Schtasks("/run", "/tn", TaskName).Code == 0;
+    private static bool IsLinked => Path.Exists(Path.Combine(Path.GetDirectoryName(UnitFile)!, "graphical-session.target.wants", Unit));
 
-    /// <summary>Creates or replaces the logon task. Shows a UAC prompt if not already elevated.</summary>
+    private static bool PointsElsewhere => !File.Exists(UnitFile) || !File.ReadAllText(UnitFile).Contains(ExecStart(Executable));
+
     public bool Enable()
     {
-        var file = Path.Combine(Path.GetTempPath(), $"SensorBridge-task-{Guid.NewGuid():N}.xml");
-        File.WriteAllText(file, TaskXml(), Encoding.Unicode);
-        try
-        {
-            return RunSchtasks(["/create", "/tn", TaskName, "/xml", file, "/f"]);
-        }
-        finally
-        {
-            try { File.Delete(file); } catch { /* best effort */ }
-        }
+        Directory.CreateDirectory(Path.GetDirectoryName(UnitFile)!);
+        File.WriteAllText(UnitFile, UnitText(Executable));
+        return Shell.Run("systemctl", "--user", "daemon-reload").Ok && Shell.Run("systemctl", "--user", "enable", Unit).Ok;
     }
 
-    public bool Disable() => RunSchtasks(["/delete", "/tn", TaskName, "/f"]);
-
-    private static bool RunSchtasks(string[] args)
+    public bool Disable()
     {
-        if (Native.IsElevated) return Schtasks(args).Code == 0;
-
-        // Creating a highest-privilege task needs admin rights.
-        var psi = new ProcessStartInfo("schtasks.exe", string.Join(' ', args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a)))
-        {
-            UseShellExecute = true,
-            Verb = "runas",
-            WindowStyle = ProcessWindowStyle.Hidden,
-        };
-        try
-        {
-            using var p = Process.Start(psi);
-            p?.WaitForExit(15000);
-            return p?.ExitCode == 0;
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            return false; // UAC declined
-        }
+        var ok = Shell.Run("systemctl", "--user", "disable", Unit).Ok;
+        if (ok && File.Exists(UnitFile)) File.Delete(UnitFile);
+        return ok;
     }
 
-    private static (int Code, string Output) Schtasks(params string[] args)
-    {
-        var psi = new ProcessStartInfo("schtasks.exe")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)!;
-        var output = p.StandardOutput.ReadToEnd();
-        p.WaitForExit(10000);
-        return (p.ExitCode, output);
-    }
+    /// <summary>systemd expands % and $, and understands \ and " inside quotes.</summary>
+    private static string ExecStart(string exe) =>
+        $"ExecStart=\"{exe.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("%", "%%").Replace("$", "$$")}\" {StartupOptions.FromAutostartFlag}";
 
-    private static bool SamePath(string a, string? b) =>
-        b is not null && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+    private static string UnitText(string exe) => $"""
+        [Unit]
+        Description=SensorBridge
+        PartOf=graphical-session.target
+        After=graphical-session.target
+        StartLimitIntervalSec=10min
+        StartLimitBurst=4
 
-    private static string TaskXml()
-    {
-        var user = SecurityElement.Escape($"{Environment.UserDomainName}\\{Environment.UserName}");
-        var exe = SecurityElement.Escape(Environment.ProcessPath!);
-        return $"""
-            <?xml version="1.0" encoding="UTF-16"?>
-            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-              <RegistrationInfo>
-                <Description>Starts SensorBridge when you sign in.</Description>
-              </RegistrationInfo>
-              <Triggers>
-                <LogonTrigger>
-                  <Enabled>true</Enabled>
-                  <UserId>{user}</UserId>
-                  <Delay>PT5S</Delay>
-                </LogonTrigger>
-              </Triggers>
-              <Principals>
-                <Principal id="Author">
-                  <UserId>{user}</UserId>
-                  <LogonType>InteractiveToken</LogonType>
-                  <RunLevel>HighestAvailable</RunLevel>
-                </Principal>
-              </Principals>
-              <Settings>
-                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-                <AllowHardTerminate>true</AllowHardTerminate>
-                <StartWhenAvailable>false</StartWhenAvailable>
-                <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
-                <IdleSettings>
-                  <StopOnIdleEnd>false</StopOnIdleEnd>
-                  <RestartOnIdle>false</RestartOnIdle>
-                </IdleSettings>
-                <AllowStartOnDemand>true</AllowStartOnDemand>
-                <Enabled>true</Enabled>
-                <Hidden>false</Hidden>
-                <RunOnlyIfIdle>false</RunOnlyIfIdle>
-                <WakeToRun>false</WakeToRun>
-                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-                <Priority>4</Priority>
-                <RestartOnFailure>
-                  <Interval>PT1M</Interval>
-                  <Count>3</Count>
-                </RestartOnFailure>
-              </Settings>
-              <Actions Context="Author">
-                <Exec>
-                  <Command>"{exe}"</Command>
-                  <Arguments>{StartupOptions.FromTaskFlag}</Arguments>
-                </Exec>
-              </Actions>
-            </Task>
-            """;
-    }
+        [Service]
+        ExecStartPre=/bin/sleep 5
+        {ExecStart(exe)}
+        # An update starts the new version from the old one, so the service lasts as long as either runs.
+        ExitType=cgroup
+        Restart=on-failure
+        RestartSec=60
+
+        [Install]
+        WantedBy=graphical-session.target
+
+        """;
 }

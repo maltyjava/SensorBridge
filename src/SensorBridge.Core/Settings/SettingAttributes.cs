@@ -14,7 +14,7 @@ public sealed class SettingAttribute(string label) : Attribute
     public double Max { get; init; } = double.NaN;
 }
 
-/// <summary>Rendered as a password box and stored DPAPI-encrypted on disk.</summary>
+/// <summary>Rendered as a password box and stored encrypted on disk.</summary>
 [AttributeUsage(AttributeTargets.Property)]
 public sealed class SecretAttribute : Attribute;
 

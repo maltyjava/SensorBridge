@@ -9,7 +9,6 @@ namespace SensorBridge.Core.Features;
 public sealed partial class DisplayFeature(
     FeatureContext context,
     DisplayService displays,
-    PowerShellDisplayConfig powerShell,
     AudioFeature audio,
     AwayLock away) : FeatureBase<DisplaySettings>(context)
 {
@@ -37,6 +36,7 @@ public sealed partial class DisplayFeature(
 
     protected override Task OnStartAsync(CancellationToken ct)
     {
+        displays.Backend = Settings.Backend;
         Options = [.. Settings.Displays.Select(d => d.Name), Multiple];
         Context.Power.DisplaySettingsChanged += OnDisplaySettingsChanged;
         RunEvery(() => TimeSpan.FromSeconds(Settings.PollIntervalSeconds), _ => RunSilentlyAsync(() => CheckAsync()), "Display refresh");
@@ -69,7 +69,7 @@ public sealed partial class DisplayFeature(
     }
 
     /// <summary>
-    /// Windows turns the laptop screen on by itself when the only active monitor goes away (e.g. it is
+    /// The desktop turns the laptop screen on by itself when the only active monitor goes away (e.g. it is
     /// switched off). Unless it was chosen on purpose, switch to another connected display instead.
     /// </summary>
     private async Task KeepLaptopScreenOffAsync()
@@ -87,7 +87,7 @@ public sealed partial class DisplayFeature(
     }
 
     /// <summary>
-    /// Away mode locks output to one display, but Windows can still turn others on by itself (e.g. a
+    /// Away mode locks output to one display, but the desktop can still turn others on by itself (e.g. a
     /// monitor that is switched on gets its old layout back). Switch back to the away display when it does.
     /// </summary>
     private async Task KeepAwayDisplayAsync()
@@ -220,7 +220,7 @@ public sealed partial class DisplayFeature(
         _laptopChosen = wanted.Any(IsLaptop);
         if (!await SetActiveAsync(wanted)) return;
 
-        // While a single display settles, report it (Windows takes a moment to show the new layout).
+        // While a single display settles, report it (the desktop takes a moment to show the new layout).
         _override = !_manualMode && wanted.Count == 1 ? wanted[0].Name : null;
         _overrideUntil = DateTime.UtcNow.AddSeconds(Settings.SwitchSettleSeconds);
         if (turnedOn is null) return;
@@ -261,39 +261,19 @@ public sealed partial class DisplayFeature(
 
     private async Task<bool> SetActiveAsync(IReadOnlyList<DisplayEntry> wanted, bool allowFallback = true)
     {
-        var backend = Settings.Backend;
-        if (backend != DisplayBackend.PowerShellModule)
+        try
         {
-            try
-            {
-                var monitors = displays.GetMonitors();
-                var targets = wanted.Select(w =>
-                        monitors.FirstOrDefault(m => m.Matches(w.MonitorId) && m.IsAvailable)
-                        ?? monitors.FirstOrDefault(m => m.Matches(w.MonitorId))
-                        ?? throw new DisplayException($"Windows doesn't know a monitor matching '{w.MonitorId}' ({w.Name})."))
-                    .ToList();
-                displays.SetActive(targets);
-                return true;
-            }
-            catch (DisplayException ex)
-            {
-                Log.LogWarning("Display switch failed: {Message}", ex.Message);
-                if (backend == DisplayBackend.Native) return false;
-            }
+            var monitors = displays.GetMonitors();
+            var targets = wanted.Select(w =>
+                    monitors.FirstOrDefault(m => m.Matches(w.MonitorId))
+                    ?? throw new DisplayException($"No connected monitor matches '{w.MonitorId}' ({w.Name})."))
+                .ToList();
+            displays.SetActive(targets);
+            return true;
         }
-
-        if (await powerShell.IsInstalledAsync())
+        catch (DisplayException ex)
         {
-            try
-            {
-                var others = Settings.Displays.Except(wanted).Select(d => d.MonitorId).ToList();
-                await powerShell.SetActiveAsync(wanted.Select(w => w.MonitorId).ToList(), others);
-                return true;
-            }
-            catch (DisplayException ex)
-            {
-                Log.LogWarning("DisplayConfig module switch failed: {Message}", ex.Message);
-            }
+            Log.LogWarning("Display switch failed: {Message}", ex.Message);
         }
 
         // Extending to everything would turn the laptop screen on too, so prefer the fallback display.

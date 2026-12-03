@@ -73,8 +73,7 @@ internal static class TestSupport
         var away = new AwayLock();
         var audioService = new AudioService(NullLogger<AudioService>.Instance);
         var audio = new AudioFeature(context, audioService, away);
-        var display = new DisplayFeature(context, new DisplayService(NullLogger<DisplayService>.Instance),
-            new PowerShellDisplayConfig(NullLogger<PowerShellDisplayConfig>.Instance), audio, away);
+        var display = new DisplayFeature(context, new DisplayService(NullLogger<DisplayService>.Instance), audio, away);
 
         IFeature[] features =
         [

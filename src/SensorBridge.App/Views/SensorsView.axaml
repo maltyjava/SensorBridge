@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.SensorsView">
+    <DockPanel Margin="28,20,28,20">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="Sensors" Classes="title" />
+            <TextBlock Classes="caption" Margin="0,-8,0,12" Text="Every sensor found on this PC. Tick 'Publish' to add a sensor to Home Assistant as its own entity." />
+            <DockPanel Margin="0,0,0,10">
+                <CheckBox DockPanel.Dock="Right" Content="Only published" IsChecked="{Binding OnlyPublished}" Margin="12,0,0,0" />
+                <TextBox PlaceholderText="Filter by name, device or type" Text="{Binding Filter}" />
+            </DockPanel>
+            <TextBlock Text="{Binding Status}" Classes="caption" Margin="0,0,0,8" />
+            <Grid ColumnDefinitions="90,3*,3*,*,*" Margin="12,0">
+                <TextBlock Text="Publish" Classes="caption" />
+                <TextBlock Grid.Column="1" Text="Device" Classes="caption" />
+                <TextBlock Grid.Column="2" Text="Sensor" Classes="caption" />
+                <TextBlock Grid.Column="3" Text="Type" Classes="caption" />
+                <TextBlock Grid.Column="4" Text="Value" Classes="caption" />
+            </Grid>
+        </StackPanel>
+        <ListBox ItemsSource="{Binding View}">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Grid ColumnDefinitions="90,3*,3*,*,*">
+                        <CheckBox IsChecked="{Binding IsPublished}" MinHeight="0" />
+                        <TextBlock Grid.Column="1" Text="{Binding Hardware}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="3" Text="{Binding Type}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="4" Text="{Binding Value}" VerticalAlignment="Center" />
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</UserControl>

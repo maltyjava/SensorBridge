@@ -1,4 +1,8 @@
-using System.Windows;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -9,10 +13,8 @@ internal static class Ui
     /// <summary>Runs on the UI thread (now if already there).</summary>
     public static void Post(Action action)
     {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null) return;
-        if (dispatcher.CheckAccess()) action();
-        else dispatcher.BeginInvoke(action);
+        if (Dispatcher.UIThread.CheckAccess()) action();
+        else Dispatcher.UIThread.Post(action);
     }
 
     /// <summary>Starts background work from a UI event and logs failures instead of crashing.</summary>
@@ -25,16 +27,45 @@ internal static class Ui
         });
     }
 
-    public static async Task<bool> ConfirmAsync(string title, string message, string confirm)
+    public static async Task<bool> ConfirmAsync(string title, string message, string confirm) =>
+        await AskAsync(title, message, confirm, "Cancel") == confirm;
+
+    /// <summary>The text of the button that was clicked, or null if the window was closed.</summary>
+    public static async Task<string?> AskAsync(string title, string message, params string[] buttons)
     {
-        var box = new Wpf.Ui.Controls.MessageBox
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        var dialog = new Window
         {
-            Title = title,
-            Content = message,
-            PrimaryButtonText = confirm,
-            CloseButtonText = "Cancel",
+            Title = title, Width = 460, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(24), Spacing = 20,
+                Children = { new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, bar },
+            },
         };
-        return await box.ShowDialogAsync() == Wpf.Ui.Controls.MessageBoxResult.Primary;
+        string? clicked = null;
+        var closed = new TaskCompletionSource();
+        dialog.Closed += (_, _) => closed.TrySetResult();
+        foreach (var text in buttons)
+        {
+            var button = new Button { Content = text };
+            if (text == buttons[0]) button.Classes.Add("accent");
+            button.Click += (_, _) =>
+            {
+                clicked = text;
+                dialog.Close();
+            };
+            bar.Children.Add(button);
+        }
+        if (App.Current.Window is { IsVisible: true } owner) _ = dialog.ShowDialog(owner);
+        else
+        {
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            dialog.Show();
+        }
+        await closed.Task;
+        return clicked;
     }
 }
 

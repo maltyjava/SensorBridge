@@ -14,13 +14,13 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
     /// <summary>Home Assistant's sensors show "unknown" for this payload.</summary>
     private const string UnknownState = "None";
 
-    private const string NotElevated = "Not running as administrator: CPU temperature, CPU power and NVMe temperature are unavailable.";
+    private const string NoCpuPower = "CPU power can't be read yet: use Grant access on the Dashboard.";
 
     /// <summary>Long enough to ride out the sensor library re-opening after sleep.</summary>
     private static readonly TimeSpan MissingGrace = TimeSpan.FromSeconds(15);
 
     private IDisposable? _lease;
-    private bool _elevated;
+    private bool _canReadCpuPower;
     private MissingValues _missingCpu = new(MissingGrace);
     private MissingValues _missingGpu = new(MissingGrace);
     private MissingValues _missingPlain = new(MissingGrace);
@@ -30,7 +30,7 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
 
     public override string Id => "hardware";
     public override string DisplayName => "Hardware sensors";
-    public override string Description => "CPU, GPU, iGPU, memory and NVMe sensors from the built-in LibreHardwareMonitor.";
+    public override string Description => "CPU, GPU, iGPU, memory and NVMe sensors from the kernel and the NVIDIA driver.";
     public override string Icon => "DeveloperBoard24";
 
     public HardwareMonitor Monitor => monitor;
@@ -53,7 +53,7 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
 
     protected override async Task OnStartAsync(CancellationToken ct)
     {
-        _elevated = Platform.Native.IsElevated;
+        _canReadCpuPower = Platform.HardwareAccess.CanReadCpuPower;
         _missingCpu = new(MissingGrace);
         _missingGpu = new(MissingGrace);
         _missingPlain = new(MissingGrace);
@@ -110,7 +110,8 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
 
     private void ShowHealth()
     {
-        if ((monitor.Problem ?? (_elevated ? null : NotElevated)) is { } problem) SetStatus(FeatureState.Warning, problem);
+        if (!_canReadCpuPower) _canReadCpuPower = Platform.HardwareAccess.CanReadCpuPower;
+        if ((monitor.Problem ?? (_canReadCpuPower ? null : NoCpuPower)) is { } problem) SetStatus(FeatureState.Warning, problem);
         else if (State == FeatureState.Warning) SetStatus(FeatureState.Running, "");
     }
 

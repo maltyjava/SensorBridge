@@ -1,8 +1,6 @@
+using Avalonia.Input.Platform;
 using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Windows.Data;
-using System.Windows.Threading;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Serilog.Events;
@@ -11,11 +9,10 @@ using SensorBridge.Core;
 using SensorBridge.Core.Features;
 using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
-using Wpf.Ui.Controls;
 
 namespace SensorBridge.App.ViewModels;
 
-public sealed record NavItem(string Title, SymbolRegular Icon, object Page);
+public sealed record NavItem(string Title, object Page);
 
 public sealed partial class MainViewModel : ObservableObject
 {
@@ -25,12 +22,12 @@ public sealed partial class MainViewModel : ObservableObject
         SettingsPage = settings;
         Pages =
         [
-            new("Dashboard", SymbolRegular.Home24, dashboard),
-            new("Features", SymbolRegular.Apps24, features),
-            new("Settings", SymbolRegular.Settings24, settings),
-            new("Sensors", SymbolRegular.DataBarVertical24, sensors),
-            new("Logs", SymbolRegular.DocumentText24, logs),
-            new("About", SymbolRegular.Info24, about),
+            new("Dashboard", dashboard),
+            new("Features", features),
+            new("Settings", settings),
+            new("Sensors", sensors),
+            new("Logs", logs),
+            new("About", about),
         ];
         Selected = Pages[0];
     }
@@ -83,7 +80,6 @@ public sealed partial class FeatureItem : ObservableObject
     }
 
     public IFeature Feature { get; }
-    public SymbolRegular Icon => Enum.TryParse<SymbolRegular>(Feature.Icon, out var s) ? s : SymbolRegular.PuzzlePiece24;
 
     public bool IsEnabled
     {
@@ -110,7 +106,7 @@ public sealed partial class FeatureItem : ObservableObject
     public string Entities => string.Join(", ", Feature.DescribeEntities().Select(e => e.Name));
 
     [RelayCommand]
-    private void Configure() => ((App)System.Windows.Application.Current).ShowPage(Feature.Id);
+    private void Configure() => App.Current.ShowPage(Feature.Id);
 }
 
 public sealed class FeaturesViewModel(FeatureHost host, SettingsStore settings)
@@ -143,7 +139,7 @@ public sealed partial class SensorRow(string id, string hardware, string name, s
     }
 }
 
-/// <summary>Every sensor LibreHardwareMonitor sees; tick one to publish it to Home Assistant.</summary>
+/// <summary>Every sensor found; tick one to publish it to Home Assistant.</summary>
 public sealed partial class SensorsViewModel : ObservableObject, IPageViewModel
 {
     private readonly HardwareFeature _hardware;
@@ -155,25 +151,26 @@ public sealed partial class SensorsViewModel : ObservableObject, IPageViewModel
     {
         _hardware = hardware;
         _settings = settings;
-        View = CollectionViewSource.GetDefaultView(Rows);
-        View.Filter = o => o is SensorRow r && (!OnlyPublished || r.IsPublished) && (string.IsNullOrWhiteSpace(Filter)
-            || r.Name.Contains(Filter, StringComparison.OrdinalIgnoreCase)
-            || r.Hardware.Contains(Filter, StringComparison.OrdinalIgnoreCase)
-            || r.Type.Contains(Filter, StringComparison.OrdinalIgnoreCase));
-        View.GroupDescriptions.Add(new PropertyGroupDescription(nameof(SensorRow.Hardware)));
         _timer.Tick += (_, _) => Refresh();
     }
 
-    public ObservableCollection<SensorRow> Rows { get; } = [];
-    public ICollectionView View { get; }
+    /// <summary>The rows that match the filters, sorted by device.</summary>
+    [ObservableProperty] public partial IReadOnlyList<SensorRow> View { get; private set; } = [];
 
     [ObservableProperty] public partial string Filter { get; set; } = "";
     [ObservableProperty] public partial string Status { get; private set; } = "";
     [ObservableProperty] public partial bool OnlyPublished { get; set; }
 
-    partial void OnFilterChanged(string value) => View.Refresh();
+    partial void OnFilterChanged(string value) => ApplyFilter();
 
-    partial void OnOnlyPublishedChanged(bool value) => View.Refresh();
+    partial void OnOnlyPublishedChanged(bool value) => ApplyFilter();
+
+    private void ApplyFilter() => View = _byId.Values
+        .Where(r => (!OnlyPublished || r.IsPublished) && (string.IsNullOrWhiteSpace(Filter)
+            || r.Name.Contains(Filter, StringComparison.OrdinalIgnoreCase)
+            || r.Hardware.Contains(Filter, StringComparison.OrdinalIgnoreCase)
+            || r.Type.Contains(Filter, StringComparison.OrdinalIgnoreCase)))
+        .OrderBy(r => r.Hardware, StringComparer.OrdinalIgnoreCase).ToList(); // stable: keeps the sensors' own order
 
     public void OnNavigatedTo()
     {
@@ -187,24 +184,25 @@ public sealed partial class SensorsViewModel : ObservableObject, IPageViewModel
     {
         var snapshot = _hardware.Monitor.Latest;
         var published = _settings.Current.Hardware.CustomSensors.Select(c => c.SensorId).ToHashSet();
+        var added = false;
         foreach (var s in snapshot.Sensors)
         {
             if (!_byId.TryGetValue(s.Id, out var row))
             {
                 row = new SensorRow(s.Id, s.HardwareName, s.Name, s.Type, published.Contains(s.Id), Toggle);
                 _byId[s.Id] = row;
-                Rows.Add(row);
+                added = true;
             }
             row.Value = s.DisplayValue;
             row.SyncPublished(published.Contains(s.Id));
         }
+        if (added) ApplyFilter();
 
         Status = !_hardware.IsRunning
             ? "Hardware sensors are turned off (Features page)."
             : snapshot.Sensors.Count == 0
                 ? "Waiting for the first reading…"
-                : $"{snapshot.Sensors.Count} sensors, {published.Count} published to Home Assistant."
-                  + (Native.IsElevated ? "" : " Not running as administrator, so some sensors are missing.");
+                : $"{snapshot.Sensors.Count} sensors, {published.Count} published to Home Assistant.";
     }
 
     private void Toggle(SensorRow row, bool publish) => _settings.Update(s =>
@@ -229,13 +227,21 @@ public sealed partial class LogsViewModel : ObservableObject, IPageViewModel
         };
         _flush.Tick += (_, _) => Flush();
         _flush.Start();
-        View = CollectionViewSource.GetDefaultView(All);
-        View.Filter = o => o is LogLine l && l.Level >= MinimumLevel
-            && (string.IsNullOrWhiteSpace(Search) || l.Message.Contains(Search, StringComparison.OrdinalIgnoreCase) || l.Source.Contains(Search, StringComparison.OrdinalIgnoreCase));
+        ApplyFilter();
     }
 
-    public ObservableCollection<LogLine> All { get; } = [];
-    public ICollectionView View { get; }
+    private bool Matches(LogLine l) => l.Level >= MinimumLevel
+        && (string.IsNullOrWhiteSpace(Search) || l.Message.Contains(Search, StringComparison.OrdinalIgnoreCase) || l.Source.Contains(Search, StringComparison.OrdinalIgnoreCase));
+
+    private void ApplyFilter()
+    {
+        View.Clear();
+        foreach (var line in All.Where(Matches)) View.Add(line);
+        LinesAdded?.Invoke();
+    }
+
+    private List<LogLine> All { get; } = [];
+    public ObservableCollection<LogLine> View { get; } = [];
     public IReadOnlyList<LogEventLevel> Levels { get; } = [LogEventLevel.Debug, LogEventLevel.Information, LogEventLevel.Warning, LogEventLevel.Error];
 
     [ObservableProperty] public partial LogEventLevel MinimumLevel { get; set; } = LogEventLevel.Information;
@@ -244,8 +250,8 @@ public sealed partial class LogsViewModel : ObservableObject, IPageViewModel
 
     public event Action? LinesAdded;
 
-    partial void OnMinimumLevelChanged(LogEventLevel value) => View.Refresh();
-    partial void OnSearchChanged(string value) => View.Refresh();
+    partial void OnMinimumLevelChanged(LogEventLevel value) => ApplyFilter();
+    partial void OnSearchChanged(string value) => ApplyFilter();
 
     private void Flush()
     {
@@ -256,19 +262,21 @@ public sealed partial class LogsViewModel : ObservableObject, IPageViewModel
             batch = [.. _pending];
             _pending.Clear();
         }
-        foreach (var line in batch) All.Add(line);
-        while (All.Count > MaxLines) All.RemoveAt(0);
+        All.AddRange(batch);
+        foreach (var line in batch.Where(Matches)) View.Add(line);
+        if (All.Count > MaxLines) All.RemoveRange(0, All.Count - MaxLines);
+        while (View.Count > MaxLines) View.RemoveAt(0);
         LinesAdded?.Invoke();
     }
 
     [RelayCommand]
-    private void OpenLogFolder() => Process.Start(new ProcessStartInfo(AppPaths.LogDirectory) { UseShellExecute = true });
+    private void OpenLogFolder() => Native.Open(AppPaths.LogDirectory);
 
     [RelayCommand]
-    private void CopyVisible()
+    private async Task CopyVisible()
     {
-        var text = string.Join(Environment.NewLine, View.Cast<LogLine>().Select(l => $"{l.Time:HH:mm:ss} {l.LevelText} {l.Source}: {l.Message}"));
-        System.Windows.Clipboard.SetText(text);
+        var text = string.Join(Environment.NewLine, View.Select(l => $"{l.Time:HH:mm:ss} {l.LevelText} {l.Source}: {l.Message}"));
+        if (App.Current.Window?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
     }
 
     public void OnNavigatedTo() => LinesAdded?.Invoke();
@@ -279,7 +287,6 @@ public sealed partial class AboutViewModel(UpdateService updates, AutostartServi
 {
     public UpdateService Updates => updates;
     public string Version => AppInfo.Version;
-    public bool IsElevated => Native.IsElevated;
     public string DataDirectory => AppPaths.DataDirectory;
     public string RepositoryUrl => settings.Current.Updates.RepositoryUrl;
 
@@ -288,14 +295,8 @@ public sealed partial class AboutViewModel(UpdateService updates, AutostartServi
 
     [RelayCommand] private Task CheckForUpdates() => updates.CheckAsync();
     [RelayCommand] private Task InstallUpdate() => updates.InstallAsync();
-    [RelayCommand] private void OpenDataFolder() => Process.Start(new ProcessStartInfo(AppPaths.DataDirectory) { UseShellExecute = true });
-    [RelayCommand] private void OpenRepository() => Process.Start(new ProcessStartInfo(RepositoryUrl) { UseShellExecute = true });
-
-    [RelayCommand]
-    private async Task RestartAsAdmin()
-    {
-        if (Elevation.RunAsAdministrator([])) await ((App)System.Windows.Application.Current).QuitAsync();
-    }
+    [RelayCommand] private void OpenDataFolder() => Native.Open(AppPaths.DataDirectory);
+    [RelayCommand] private void OpenRepository() => Native.Open(RepositoryUrl);
 
     public void OnNavigatedTo()
     {

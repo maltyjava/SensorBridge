@@ -1,64 +1,47 @@
-# SensorBridge
+# SensorBridge (Linux)
 
-Windows PC sensors and controls for Home Assistant over MQTT, in one app with a tray icon and a settings GUI.
+Linux PC sensors and controls for Home Assistant over MQTT, in one app with a tray icon and a settings GUI. This is the `linux` branch; the Windows version is on `main`. Topics, entity IDs and payloads are the same, so a dual-boot PC can use the same device ID on both.
 
-- **Hardware sensors**: CPU, GPU, iGPU, RAM and NVMe (temperature, load, power, clocks, VRAM, free space). LibreHardwareMonitor is built in; nothing else to install or keep running. Any sensor it sees can be published from the Sensors page.
-- **Displays**: switch the active monitor or toggle individual outputs (Windows display API, with the DisplayConfig PowerShell module as a fallback), with an optional audio output per display.
-- **Audio**: default playback device, volume and mute.
-- **Laptop cooler** (Llano V12 Ultra): on/off, speed and temperature-driven presets with hysteresis. Remembers its state across restarts and sleep.
-- **Power mode** (Windows 11 overlay), **PC power** (sleep, hibernate, restart, shutdown, cancel, lock), **idle detection**, **media playing** (with title/artist/app), **game streaming** (Sunshine), **away mode** and **router SQM** (OpenWrt over SSH).
-- Home Assistant discovery: entities appear automatically. Topics, entity IDs and payloads are identical to SensorBridge 1.x, so existing dashboards and automations keep working.
-- Automatic updates from GitHub Releases.
+| Feature | How it works on Linux |
+| --- | --- |
+| Hardware sensors | hwmon, RAPL, DRM and cpufreq (sysfs), NVML for NVIDIA |
+| Displays | `kscreen-doctor` (KDE Plasma), `wlr-randr` (wlroots compositors) or `xrandr` (X11). GNOME on Wayland isn't supported |
+| Audio, media level | `pactl` and `parec` (PipeWire or PulseAudio) |
+| Now playing | MPRIS |
+| Idle detection | Wayland `ext-idle-notify`, Mutter (GNOME) or `xprintidle` (X11) |
+| Power mode | power-profiles-daemon |
+| PC power, sleep and resume | systemd-logind |
+| Game streaming | Sunshine's UDP video port (47998), and/or process names |
+| Laptop cooler, away mode, router SQM | As on Windows |
+
+Differences from Windows:
+- **GPU power (OmenMon)** isn't available. The setting is kept in the file but never applied.
+- **Hibernate** needs a swap partition or file; zram alone isn't enough.
+- **Secrets** are encrypted with a key in `secret.key` beside `settings.json`, readable only by you. That protects a copied settings file, not a copied folder (Windows uses DPAPI).
+- **Audio devices** have different names, and sensors published from the Sensors page have different IDs, so pick those again.
+- **iGPU load (Intel)** is the share of time the GPU was awake (not in RC6), which reads higher than Windows' 3D load.
+- **Free space** only counts mounted file systems.
 
 ## Install
 
-1. Download `SensorBridge-Setup.exe` from the latest [release](../../releases) and run it. The wizard lets you:
-   - choose the install folder (default `%LocalAppData%\SensorBridge`; any empty folder you can write to without admin rights),
-   - turn on **Start with Windows**,
-   - install the [PawnIO](https://pawnio.eu/) driver, which CPU temperature and power need (only offered if it isn't installed).
+Needs `busctl`, `lsblk` (systemd, util-linux), `gdbus` (glib2), `pactl`/`parec` (libpulse), and optionally `notify-send`.
 
-   It then installs SensorBridge per user and starts it. `SensorBridge-win-Setup.exe` is still published as a one-click installer with no options (`SensorBridge-win-Setup.exe --installto D:\Apps\SensorBridge` picks the folder from the command line).
-   The installers aren't code-signed, so Windows SmartScreen may ask you to confirm ("More info" → "Run anyway").
-   If PawnIO is missing, SensorBridge also offers to install it on startup and on the Dashboard, and restarts itself afterwards (the driver is only picked up when SensorBridge starts).
-   On launch SensorBridge asks for administrator rights (needed for some hardware sensors). Once **Start with Windows** is on, it elevates through that task and stops asking.
-2. Open SensorBridge from the tray icon → **Settings**:
-   - **MQTT & Home Assistant**: broker, credentials, device ID and name.
-   - **Displays** / **Audio**: use *Detect monitors* / *Detect devices* to add yours.
-   - **General**: turn on **Start with Windows**. This registers a Task Scheduler entry that starts SensorBridge elevated at sign-in without a UAC prompt (needed for CPU temperature/power and NVMe sensors).
-3. While the repository is private, updates need a GitHub token: create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with read-only **Contents** access to this repository and paste it into **Settings → Updates**.
+1. Download the AppImage from a `linux-v…` [release](../../releases), make it executable and run it.
+2. If SensorBridge says it needs access to hardware, click **Grant access**. It asks for the administrator password once and installs `/etc/udev/rules.d/70-sensorbridge.rules`, which lets your user read CPU power and use the cooler. SensorBridge itself never runs as root.
+3. **Settings → General → Start at sign-in** installs a systemd user service.
 
-Settings, state and logs live in `%AppData%\SensorBridge`. Secrets (MQTT password, GitHub token) are encrypted with Windows DPAPI.
+To reuse Windows settings, copy `%AppData%\SensorBridge\settings.json` to `~/.config/SensorBridge/` and enter the MQTT password and GitHub token again.
 
-### Moving from SensorBridge 1.x
-
-Quit the old version first (both use the same MQTT client ID and would keep disconnecting each other; SensorBridge 2 warns if it finds 1.x running). Then turn on **Start with Windows** in SensorBridge 2, which replaces the old startup task. The 1.x code is kept in git under the tag `legacy/python-v1`.
-
-Behaviour changes from 1.x:
-- Retained command messages are ignored by default (they made actions re-run on every reconnect). *Settings → MQTT → Clear retained commands* removes any left on the broker.
-- GPU load/temperature come from the "GPU Core" sensor; 1.x took the highest matching sensor (e.g. memory-controller load).
-- **Sleep PC** really sleeps. 1.x used `rundll32 SetSuspendState`, which hibernates when hibernation is enabled; *Settings → PC power → Sleep method* restores the old behaviour.
-- The cooler only skips **OFF** when it is already off (a duplicate OFF puts the firmware in a half-on state); ON is always sent.
-- New entities: *Cancel Shutdown*, *Lock PC*, and now-playing attributes on *Media Playing*.
-
-## Using it
-
-- **Tray icon**: quick controls for display, audio, power mode, cooler, SQM, away mode and PC power. Double-click to open the window.
-- **Dashboard**: live sensor values and all controls.
-- **Features**: turn whole features on or off. Disabling one removes its entities from Home Assistant.
-- **Settings**: every option, generated from the settings model. Changes apply immediately after **Save**. Use **Move up** and **Move down** to order a list: the display, audio and cooler preset drop-downs in Home Assistant follow that order. Each power mode can also set [OmenMon](https://github.com/seakyy/OmenMon-Reborn)'s GPU power.
-- **Sensors**: everything LibreHardwareMonitor reads; tick **Publish** to create a Home Assistant entity for it.
-- **Logs** and **About** (version, updates, data folder).
-
-Command-line options: `--minimized`, `--no-elevate`, `--data-dir <folder>` (use a separate settings/state/log folder, handy for testing), `--enable-autostart` (turn on Start with Windows; used by the installer).
+Settings, state and logs live in `~/.config/SensorBridge`. Command-line options: `--minimized`, `--data-dir <folder>`, `--enable-autostart`.
 
 ## Development
 
-Requirements: Windows 10/11 and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+Requirements: the .NET 10 SDK.
 
 ```
 dotnet build SensorBridge.slnx
 dotnet test SensorBridge.slnx
-dotnet run --project src/SensorBridge.App -- --no-elevate --data-dir %TEMP%\sb-dev
+dotnet run --project src/SensorBridge.App -- --data-dir /tmp/sb-dev
 ```
 
 Tip: in the dev data folder, turn MQTT off (or change the base topic and discovery prefix) so a dev copy never fights the installed one.
@@ -67,13 +50,8 @@ Tip: in the dev data folder, turn MQTT off (or change the base topic and discove
 
 ```
 src/SensorBridge.Core        Everything that isn't UI
-  Settings/                  AppSettings (the whole settings model), SettingsStore, DPAPI secrets, RuntimeState
-  Mqtt/                      MqttConnection: connect, reconnect, takeover detection
-  HomeAssistant/             Entity types, discovery payloads, HomeAssistantBridge (publishing + command routing)
-  Features/                  One class per feature + FeatureBase/FeatureHost
-  Hardware/ Displays/ Audio/ Cooling/ Platform/   Windows integrations used by the features
-src/SensorBridge.App         WPF app: tray, window, view models, views, updates, autostart
-tests/SensorBridge.Tests     Home Assistant compatibility, fan curves, cooler protocol, sensor mapping, settings
+src/SensorBridge.App         Avalonia app: tray, window, view models, views, updates, autostart
+tests/SensorBridge.Tests     Home Assistant compatibility, fan curves, cooler protocol, Linux tool parsing, settings
 ```
 
 ### Adding a setting
@@ -121,20 +99,10 @@ public sealed partial class MyFeature(FeatureContext context) : FeatureBase<MySe
 }
 ```
 
-3. Register it in `App.xaml.cs` (`AddFeature<MyFeature>(s);`) and add a section in `SettingsViewModel` so it gets a settings page.
+3. Register it in `App.axaml.cs` (`AddFeature<MyFeature>(s);`) and add a section in `SettingsViewModel` so it gets a settings page.
 
 Features get start/stop, restart-on-settings-change, serialized commands (`RunCommandAsync`), poll loops with error logging (`RunEvery`), change-only state publishing and Home Assistant discovery for free.
 
 ### Releasing
 
-Bump nothing by hand; installed copies update themselves from GitHub Releases. Either:
-
-- **GitHub Actions**: push a tag and the release workflow builds, tests, packages (Velopack) and publishes it.
-  ```
-  git tag v2.0.1
-  git push origin v2.0.1
-  ```
-- **From this PC** (same output, no Actions minutes needed): `./scripts/release.ps1 -Version 2.0.1`
-  Needs the .NET 10 SDK, the Velopack CLI (`dotnet tool install -g vpk`), Inno Setup 6 (`winget install JRSoftware.InnoSetup`) and the GitHub CLI (`gh auth login`).
-
-Both build `SensorBridge-Setup.exe` with `installer/build-installer.ps1`: an Inno Setup wizard (`installer/SensorBridge.iss`) that bundles Velopack's `SensorBridge-win-Setup.exe` and the PawnIO setup, and runs `SensorBridge-win-Setup.exe --silent --installto <folder>`. Velopack still owns the installed app (uninstaller, shortcuts, updates). To update PawnIO, change its version and SHA-256 in `installer/build-installer.ps1` and `src/SensorBridge.App/Services/PawnIoInstaller.cs`.
+Push a tag such as `linux-v2.1.0`. The release workflow builds, tests, packages an AppImage (Velopack) and publishes it. Plain `v*` tags are for Windows releases from `main`.

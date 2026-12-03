@@ -7,7 +7,7 @@ using SensorBridge.Core.Settings;
 namespace SensorBridge.Core.Features;
 
 /// <summary>
-/// Detects an active Sunshine stream (sunshine_wgc_capture only runs while a client is connected).
+/// Detects an active Sunshine stream (it only listens on its video port while a client is connected).
 /// Home Assistant can force the state with control/game_streaming/set ON/OFF; a remote ON is cleared
 /// automatically once local detection has failed for the watchdog period.
 /// </summary>
@@ -59,7 +59,7 @@ public sealed partial class StreamingFeature(FeatureContext context) : FeatureBa
         return false;
     }
 
-    private bool LocalStreaming() => Settings.ProcessNames
+    private bool LocalStreaming() => Listening(Settings.VideoPort) || Settings.ProcessNames
         .Select(n => Path.GetFileNameWithoutExtension(n.Trim()))
         .Where(n => n.Length > 0)
         .Any(n =>
@@ -68,6 +68,14 @@ public sealed partial class StreamingFeature(FeatureContext context) : FeatureBa
             foreach (var p in processes) p.Dispose();
             return processes.Length > 0;
         });
+
+    private static bool Listening(int port) => port > 0 && new[] { "/proc/net/udp", "/proc/net/udp6" }
+        .Where(File.Exists).Any(f => HasUdpPort(File.ReadLines(f), port));
+
+    /// <summary>The second column is "address:port" in hex.</summary>
+    internal static bool HasUdpPort(IEnumerable<string> lines, int port) => lines.Skip(1)
+        .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1) ?? "")
+        .Any(local => local.EndsWith($":{port:X4}", StringComparison.OrdinalIgnoreCase));
 
     private Task OnRemoteAsync(string payload) => RunCommandAsync("Game streaming override", () =>
     {

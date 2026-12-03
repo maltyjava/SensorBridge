@@ -11,11 +11,8 @@ public sealed class RuntimeState
     /// <summary>Discovery topics published last run, so removed entities can be cleaned up in Home Assistant.</summary>
     public List<string> PublishedDiscoveryTopics { get; set; } = [];
 
-    /// <summary>Where OmenMon was last seen running, for when it isn't running yet.</summary>
-    public string OmenMonPath { get; set; } = "";
-
-    /// <summary>The user chose "Don't ask again" on the startup prompt to install PawnIO.</summary>
-    public bool PawnIoPromptDismissed { get; set; }
+    /// <summary>The user chose "Don't ask again" on the startup prompt for hardware access.</summary>
+    public bool HardwareAccessPromptDismissed { get; set; }
 }
 
 public sealed class CoolerMemory

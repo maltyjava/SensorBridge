@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using SensorBridge.Core.HomeAssistant;
 using SensorBridge.Core.Platform;
@@ -19,74 +18,64 @@ public sealed class PcPowerFeature(FeatureContext context) : FeatureBase<PcPower
     {
         Bridge.BeginPowerTransition("sleep", TimeSpan.FromSeconds(Settings.SleepRecoverySeconds));
         await Task.Delay(1000); // let the offline message reach the broker first
-        Suspend(hibernate: false);
+        await SuspendAsync(hibernate: false);
     });
 
     public Task HibernateAsync() => RunCommandAsync("Hibernate", async () =>
     {
         Bridge.BeginPowerTransition("hibernate", TimeSpan.FromSeconds(Settings.HibernateRecoverySeconds));
         await Task.Delay(1000);
-        Suspend(hibernate: true);
+        await SuspendAsync(hibernate: true);
     });
 
     public Task RestartAsync() => RunCommandAsync("Restart", () =>
     {
         var delay = Settings.RestartDelaySeconds;
         Bridge.BeginPowerTransition("restart", TimeSpan.FromSeconds(delay + 120));
-        Shutdown($"/r /t {delay} /c \"SensorBridge: restarting in {delay} seconds\"");
-        return Task.CompletedTask;
+        return ShutdownAsync(restart: true, delay);
     });
 
     public Task ShutdownAsync() => RunCommandAsync("Shutdown", () =>
     {
         var delay = Settings.ShutdownDelaySeconds;
         Bridge.BeginPowerTransition("shutdown", TimeSpan.FromSeconds(delay + 120));
-        Shutdown($"/s /t {delay} /c \"SensorBridge: shutting down in {delay} seconds\"");
-        return Task.CompletedTask;
+        return ShutdownAsync(restart: false, delay);
     });
 
-    public Task CancelShutdownAsync() => RunCommandAsync("Cancel shutdown", () =>
+    public Task CancelShutdownAsync() => RunCommandAsync("Cancel shutdown", async () =>
     {
-        Shutdown("/a");
+        await Native.CancelShutdownAsync();
         Bridge.EndPowerTransition("shutdown cancelled");
-        return Task.CompletedTask;
     });
 
-    public Task LockAsync() => RunCommandAsync("Lock", () =>
-    {
-        if (!Native.LockWorkStation()) Log.LogWarning("LockWorkStation failed");
-        return Task.CompletedTask;
-    });
+    public Task LockAsync() => RunCommandAsync("Lock", Native.LockAsync);
 
-    private void Suspend(bool hibernate)
+    private async Task SuspendAsync(bool hibernate)
     {
         Log.LogInformation(hibernate ? "Hibernating" : "Sleeping");
-        if (Settings.SleepMethod == SleepMethod.LegacyRundll32)
-        {
-            Run("rundll32.exe", hibernate ? "powrprof.dll,SetSuspendState 1,1,0" : "powrprof.dll,SetSuspendState 0,1,0");
-            return;
-        }
         try
         {
-            Native.Suspend(hibernate);
+            await Native.SuspendAsync(hibernate);
         }
         catch (Exception ex)
         {
-            Log.LogError(ex, "SetSuspendState failed");
+            Log.LogError("{Action} failed: {Message}", hibernate ? "Hibernate" : "Sleep", ex.Message);
             Bridge.EndPowerTransition("suspend failed");
         }
     }
 
-    private void Shutdown(string arguments)
+    private async Task ShutdownAsync(bool restart, int delay)
     {
-        Log.LogInformation("shutdown {Args}", arguments);
-        Run("shutdown.exe", arguments);
-    }
-
-    private static void Run(string file, string arguments)
-    {
-        using var p = Process.Start(new ProcessStartInfo(file, arguments) { CreateNoWindow = true, UseShellExecute = false });
-        p?.WaitForExit(5000);
+        try
+        {
+            await Native.ScheduleShutdownAsync(restart, delay);
+            Native.Notify("SensorBridge", $"{(restart ? "Restarting" : "Shutting down")} in {delay} seconds");
+        }
+        catch
+        {
+            Bridge.EndPowerTransition("shutdown failed");
+            throw;
+        }
     }
 
     protected override IEnumerable<Entity> BuildEntities()

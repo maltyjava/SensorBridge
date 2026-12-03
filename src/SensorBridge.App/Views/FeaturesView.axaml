@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.FeaturesView">
+    <ScrollViewer>
+        <StackPanel Margin="28,20,28,28">
+            <TextBlock Text="Features" Classes="title" />
+            <TextBlock Classes="caption" Margin="0,-8,0,16" Text="Turn features on or off. A disabled feature removes its entities from Home Assistant." />
+            <ItemsControl ItemsSource="{Binding Items}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Classes="card" Margin="0,0,0,8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="{Binding Feature.DisplayName}" FontSize="15" FontWeight="SemiBold" />
+                                        <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding Feature.State, Converter={StaticResource StateToBrush}}" />
+                                        <TextBlock Text="{Binding StateText}" Classes="caption" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Feature.Description}" Classes="caption" Margin="0,4,0,0" />
+                                    <TextBlock Text="{Binding Entities, StringFormat='Home Assistant: {0}'}" Classes="caption" Margin="0,6,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0" Spacing="12">
+                                    <Button Content="Settings" Command="{Binding ConfigureCommand}" />
+                                    <ToggleSwitch IsChecked="{Binding IsEnabled}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

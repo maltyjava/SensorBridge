@@ -1,10 +1,15 @@
+using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
-using static SensorBridge.Core.Displays.Ccd;
+using SensorBridge.Core.Platform;
+using SensorBridge.Core.Settings;
 
 namespace SensorBridge.Core.Displays;
 
-/// <summary>A monitor Windows knows about (connected now or remembered), identified by adapter + target.</summary>
+public sealed class DisplayException(string message) : Exception(message);
+
+/// <summary>A connected monitor. Key is its connector (e.g. "DP-3").</summary>
 public sealed record MonitorInfo(
     string Key,
     string MonitorId,
@@ -19,42 +24,24 @@ public sealed record MonitorInfo(
          || DevicePath.Contains(fragment.Trim(), StringComparison.OrdinalIgnoreCase));
 }
 
-/// <summary>Reads and changes which monitors are part of the desktop using the CCD API directly.</summary>
+/// <summary>An output as reported by kscreen-doctor, wlr-randr or xrandr.</summary>
+internal sealed record Output(string Name, bool Connected, bool Enabled);
+
+/// <summary>Reads and changes which monitors are part of the desktop, with the desktop's own tool.</summary>
 public sealed partial class DisplayService(ILogger<DisplayService> log)
 {
     private readonly object _gate = new();
 
-    [GeneratedRegex(@"DISPLAY#(?<id>[^#]+)#", RegexOptions.IgnoreCase)]
-    private static partial Regex MonitorIdPattern();
+    public DisplayBackend Backend { get; set; } = DisplayBackend.Auto;
 
     public IReadOnlyList<MonitorInfo> GetMonitors()
     {
         lock (_gate)
-        {
-            var (all, _) = Query(QDC_ALL_PATHS);
-            var (active, _) = Query(QDC_ONLY_ACTIVE_PATHS);
-            var activeKeys = active.Select(p => TargetKey(p.targetInfo)).ToHashSet();
-
-            var monitors = new List<MonitorInfo>();
-            foreach (var group in all.GroupBy(p => TargetKey(p.targetInfo)))
+            return Outputs().Where(o => o.Connected).Select(o =>
             {
-                var path = group.First();
-                var name = TargetName(path.targetInfo.adapterId, path.targetInfo.id);
-                var devicePath = name?.monitorDevicePath ?? "";
-                var isActive = activeKeys.Contains(group.Key);
-                if (devicePath.Length == 0 && !isActive) continue; // an empty connector
-
-                var match = MonitorIdPattern().Match(devicePath);
-                monitors.Add(new MonitorInfo(
-                    group.Key,
-                    match.Success ? match.Groups["id"].Value.ToUpperInvariant() : "",
-                    string.IsNullOrWhiteSpace(name?.monitorFriendlyDeviceName) ? "(unnamed display)" : name.Value.monitorFriendlyDeviceName,
-                    devicePath,
-                    isActive,
-                    group.Any(p => p.targetInfo.targetAvailable != 0)));
-            }
-            return monitors;
-        }
+                var (id, name) = Edid(o.Name);
+                return new MonitorInfo(o.Name, id, name.Length > 0 ? name : o.Name, $"{id}#{o.Name}", o.Enabled, true);
+            }).ToList();
     }
 
     /// <summary>Makes exactly <paramref name="targets"/> active; everything else is removed from the desktop.</summary>
@@ -63,102 +50,136 @@ public sealed partial class DisplayService(ILogger<DisplayService> log)
         if (targets.Count == 0) throw new DisplayException("At least one display must stay on.");
         lock (_gate)
         {
-            var (paths, modes) = Query(QDC_ALL_PATHS);
-            var desired = targets.Select(t => t.Key).ToHashSet();
-            var result = new List<DISPLAYCONFIG_PATH_INFO>();
-            var keptTargets = new HashSet<string>();
-            var usedSources = new HashSet<(long, uint)>();
-
-            // Keep monitors that are already on exactly as they are.
-            foreach (var p in paths.Where(p => (p.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0))
+            var outputs = Outputs().Where(o => o.Connected).ToList();
+            var on = targets.Select(t => t.Key).ToHashSet();
+            if (outputs.All(o => o.Enabled == on.Contains(o.Name))) return;
+            var backend = Resolve();
+            foreach (var (file, args) in Commands(backend, outputs, on))
             {
-                var key = TargetKey(p.targetInfo);
-                if (!desired.Contains(key) || !keptTargets.Add(key)) continue;
-                result.Add(p);
-                usedSources.Add((p.sourceInfo.adapterId.Value, p.sourceInfo.id));
+                var result = Shell.Run(file, args);
+                if (!result.Ok) throw new DisplayException($"{file} rejected the display change: {result.Message}");
             }
 
-            // Turn on the others, each with a source output that isn't already driving a monitor.
-            foreach (var target in targets.Where(t => !keptTargets.Contains(t.Key)))
+            // The tools can report success for a change the compositor refused.
+            for (var i = 0; i < 20; i++)
             {
-                var candidates = paths
-                    .Where(p => TargetKey(p.targetInfo) == target.Key)
-                    .OrderByDescending(p => p.targetInfo.targetAvailable)
-                    .ToList();
-                var index = candidates.FindIndex(p => !usedSources.Contains((p.sourceInfo.adapterId.Value, p.sourceInfo.id)));
-                if (index < 0) throw new DisplayException($"No free display output for {target.FriendlyName}.");
-
-                var chosen = candidates[index];
-                chosen.flags |= DISPLAYCONFIG_PATH_ACTIVE;
-                chosen.sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-                chosen.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-                result.Add(chosen);
-                usedSources.Add((chosen.sourceInfo.adapterId.Value, chosen.sourceInfo.id));
+                if (Outputs().Where(o => o.Connected).All(o => o.Enabled == on.Contains(o.Name))) return;
+                Thread.Sleep(250);
             }
-
-            var pathArray = result.ToArray();
-            var modeArray = CompactModes(pathArray, modes);
-            NormalisePositions(modeArray);
-
-            var rc = SetDisplayConfig((uint)pathArray.Length, pathArray, (uint)modeArray.Length, modeArray,
-                SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE);
-            if (rc == ERROR_SUCCESS) return;
-
-            log.LogDebug("SetDisplayConfig with modes failed ({Code}); retrying and letting Windows choose modes", rc);
-            for (var i = 0; i < pathArray.Length; i++)
-            {
-                pathArray[i].sourceInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-                pathArray[i].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-            }
-            rc = SetDisplayConfig((uint)pathArray.Length, pathArray, 0, null,
-                SDC_APPLY | SDC_TOPOLOGY_SUPPLIED | SDC_ALLOW_PATH_ORDER_CHANGES);
-            if (rc != ERROR_SUCCESS) throw new DisplayException($"Windows rejected the display change (error {rc}).");
+            throw new DisplayException("The desktop didn't apply the display change.");
         }
     }
 
-    /// <summary>Last resort: extend the desktop to every connected display.</summary>
+    /// <summary>Last resort: turn on every connected display.</summary>
     public bool ExtendAll()
     {
-        lock (_gate) return SetDisplayConfig(0, null, 0, null, SDC_TOPOLOGY_EXTEND | SDC_APPLY) == ERROR_SUCCESS;
+        try
+        {
+            SetActive(GetMonitors().ToList());
+            return true;
+        }
+        catch (DisplayException ex)
+        {
+            log.LogWarning("Could not turn on every display: {Message}", ex.Message);
+            return false;
+        }
     }
 
-    /// <summary>Keeps only the modes referenced by the new paths and rewrites the indexes to match.</summary>
-    private static DISPLAYCONFIG_MODE_INFO[] CompactModes(DISPLAYCONFIG_PATH_INFO[] paths, DISPLAYCONFIG_MODE_INFO[] modes)
+    private DisplayBackend Resolve()
     {
-        var compact = new List<DISPLAYCONFIG_MODE_INFO>();
-        var remap = new Dictionary<uint, uint>();
-        uint Map(uint index)
+        if (Backend != DisplayBackend.Auto) return Backend;
+        var wayland = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") is { Length: > 0 };
+        var kde = (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "").Contains("KDE", StringComparison.OrdinalIgnoreCase);
+        if (kde && Shell.Exists("kscreen-doctor")) return DisplayBackend.KScreen;
+        if (wayland && Shell.Exists("wlr-randr")) return DisplayBackend.WlrRandr;
+        if (!wayland && Shell.Exists("xrandr")) return DisplayBackend.XRandr;
+        throw new DisplayException("No supported way to switch displays on this desktop (KDE Plasma, wlr-randr or X11).");
+    }
+
+    private IReadOnlyList<Output> Outputs()
+    {
+        var backend = Resolve();
+        var (file, args) = backend switch
         {
-            if (index == DISPLAYCONFIG_PATH_MODE_IDX_INVALID || index >= modes.Length) return DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-            if (!remap.TryGetValue(index, out var mapped))
+            DisplayBackend.KScreen => ("kscreen-doctor", new[] { "-j" }),
+            DisplayBackend.WlrRandr => ("wlr-randr", ["--json"]),
+            _ => ("xrandr", ["--query"]),
+        };
+        var result = Shell.Run(file, args);
+        if (!result.Ok) throw new DisplayException($"{file} failed: {result.Message}");
+        return backend switch
+        {
+            DisplayBackend.KScreen => ParseKScreen(result.Output),
+            DisplayBackend.WlrRandr => ParseWlr(result.Output),
+            _ => ParseXrandr(result.Output),
+        };
+    }
+
+    internal static IReadOnlyList<Output> ParseKScreen(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.GetProperty("outputs").EnumerateArray()
+            .Select(o => new Output(o.GetProperty("name").GetString() ?? "", o.GetProperty("connected").GetBoolean(), o.GetProperty("enabled").GetBoolean()))
+            .ToList();
+    }
+
+    internal static IReadOnlyList<Output> ParseWlr(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateArray()
+            .Select(o => new Output(o.GetProperty("name").GetString() ?? "", true, o.GetProperty("enabled").GetBoolean())).ToList();
+    }
+
+    internal static IReadOnlyList<Output> ParseXrandr(string text) => XrandrOutput().Matches(text)
+        .Select(m => new Output(m.Groups["name"].Value, m.Groups["state"].Value == "connected", m.Groups["mode"].Success)).ToList();
+
+    [GeneratedRegex(@"^(?<name>\S+) (?<state>connected|disconnected)(?: primary)?(?<mode> \d+x\d+\+\d+\+\d+)?", RegexOptions.Multiline)]
+    private static partial Regex XrandrOutput();
+
+    /// <summary>One command that turns everything on before turning anything off, so there is never no display.</summary>
+    internal static IReadOnlyList<(string File, string[] Args)> Commands(DisplayBackend backend, IReadOnlyList<Output> outputs, IReadOnlySet<string> on)
+    {
+        var wanted = outputs.Where(o => on.Contains(o.Name)).Select(o => o.Name).ToList();
+        var others = outputs.Where(o => !on.Contains(o.Name) && o.Enabled).Select(o => o.Name).ToList();
+        return backend switch
+        {
+            DisplayBackend.KScreen =>
+                [("kscreen-doctor", [.. wanted.Select(n => $"output.{n}.enable"), .. others.Select(n => $"output.{n}.disable")])],
+            DisplayBackend.WlrRandr =>
+                [("wlr-randr", [.. wanted.SelectMany(n => new[] { "--output", n, "--on" }), .. others.SelectMany(n => new[] { "--output", n, "--off" })])],
+            _ =>
+                [("xrandr", [
+                    .. wanted.SelectMany((n, i) => outputs.First(o => o.Name == n).Enabled ? Array.Empty<string>()
+                        : i == 0 ? ["--output", n, "--auto"] : new[] { "--output", n, "--auto", "--right-of", wanted[i - 1] }),
+                    .. others.SelectMany(n => new[] { "--output", n, "--off" })])],
+        };
+    }
+
+    /// <summary>The monitor's ID (as Windows shows it, e.g. "GSM5BBF") and name, from its EDID.</summary>
+    private static (string Id, string Name) Edid(string connector)
+    {
+        try
+        {
+            foreach (var dir in Directory.GetDirectories("/sys/class/drm", $"card*-{connector}"))
             {
-                mapped = (uint)compact.Count;
-                compact.Add(modes[index]);
-                remap[index] = mapped;
+                var edid = File.ReadAllBytes(Path.Combine(dir, "edid"));
+                if (edid.Length >= 128) return ParseEdid(edid);
             }
-            return mapped;
         }
-        for (var i = 0; i < paths.Length; i++)
-        {
-            paths[i].sourceInfo.modeInfoIdx = Map(paths[i].sourceInfo.modeInfoIdx);
-            paths[i].targetInfo.modeInfoIdx = Map(paths[i].targetInfo.modeInfoIdx);
-        }
-        return compact.ToArray();
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return ("", "");
     }
 
-    /// <summary>The remaining desktop must start at (0,0), otherwise Windows rejects it after removing a monitor.</summary>
-    private static void NormalisePositions(DISPLAYCONFIG_MODE_INFO[] modes)
+    internal static (string Id, string Name) ParseEdid(byte[] edid)
     {
-        var sources = Enumerable.Range(0, modes.Length).Where(i => modes[i].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE).ToList();
-        if (sources.Count == 0) return;
-        var minX = sources.Min(i => modes[i].mode.sourceMode.position.x);
-        var minY = sources.Min(i => modes[i].mode.sourceMode.position.y);
-        foreach (var i in sources)
+        var vendor = edid[8] << 8 | edid[9];
+        var id = string.Concat(new[] { 10, 5, 0 }.Select(shift => (char)('A' - 1 + (vendor >> shift & 31))))
+                 + (edid[11] << 8 | edid[10]).ToString("X4", CultureInfo.InvariantCulture);
+        for (var i = 54; i + 18 <= 126; i += 18)
         {
-            modes[i].mode.sourceMode.position.x -= minX;
-            modes[i].mode.sourceMode.position.y -= minY;
+            if (edid[i] == 0 && edid[i + 1] == 0 && edid[i + 3] == 0xFC)
+                return (id, System.Text.Encoding.ASCII.GetString(edid, i + 5, 13).Split('\n')[0].Trim());
         }
+        return (id, "");
     }
-
-    private static string TargetKey(DISPLAYCONFIG_PATH_TARGET_INFO t) => $"{t.adapterId.Value:X}:{t.id}";
 }

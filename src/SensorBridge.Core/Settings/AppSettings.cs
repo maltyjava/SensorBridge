@@ -70,8 +70,8 @@ public sealed class AppSettings
             yield return "Cooler: vendor and product IDs must be hex values such as 0x374A.";
 
         foreach (var p in PowerProfiles.Profiles.Where(p => string.IsNullOrWhiteSpace(p.Name) || string.IsNullOrWhiteSpace(p.Guid)))
-            yield return $"Power profiles: '{p.Name}' needs a name and a GUID.";
-        foreach (var p in PowerProfiles.Profiles.Where(p => !string.IsNullOrWhiteSpace(p.GpuPower) && Platform.OmenMon.CommandValue(p.GpuPower) is null))
+            yield return $"Power profiles: '{p.Name}' needs a name and a profile.";
+        foreach (var p in PowerProfiles.Profiles.Where(p => !string.IsNullOrWhiteSpace(p.GpuPower) && !Platform.OmenMon.IsLevel(p.GpuPower)))
             yield return $"Power profiles: '{p.GpuPower}' is not a GPU power level (check '{p.Name}').";
     }
 
@@ -88,13 +88,12 @@ public abstract class FeatureSettings
     public bool Enabled { get; set; } = true;
 }
 
-public enum AppTheme { [Description("Follow Windows")] System, Light, Dark }
+public enum AppTheme { [Description("Follow the desktop")] System, Light, Dark }
 public enum LogVerbosity { [Description("Debug (very detailed)")] Debug, Information, Warning, Error }
 
 public sealed class GeneralSettings
 {
-    [Setting("Run as administrator", Order = 1,
-        Description = "Relaunches elevated on startup. Needed for CPU temperature/power and NVMe sensors. Uses the autostart task when available so no UAC prompt appears.")]
+    /// <summary>Windows only; kept so a settings file can be shared. On Linux see <see cref="Platform.HardwareAccess"/>.</summary>
     public bool RunAsAdministrator { get; set; } = true;
 
     [Setting("Start minimised to tray", Order = 2)]
@@ -219,7 +218,7 @@ public sealed class HardwareSettings : FeatureSettings
     [Setting("Drive update interval (seconds)", Order = 7, Min = 5, Max = 600, Description = "How often to read NVMe temperature and free space. These queries go to the drives themselves, so they run less often than the other sensors.")]
     public int DriveIntervalSeconds { get; set; } = 30;
 
-    [Setting("Re-open sensors after resume", Order = 10, Description = "Re-initialises the sensor library after sleep, which avoids stale readings on some machines.")]
+    [Setting("Re-open sensors after resume", Order = 10, Description = "Looks for sensors again after sleep, which avoids stale readings on some machines.")]
     public bool ReopenAfterResume { get; set; } = true;
 
     [Setting("Use nvidia-smi when GPU data is missing", Order = 11)]
@@ -234,24 +233,25 @@ public sealed class CustomSensor
     public string SensorId { get; set; } = "";
     public string Name { get; set; } = "";
 
-    /// <summary>LibreHardwareMonitor sensor type (Temperature, Power, …); picks the unit and device class.</summary>
+    /// <summary>Sensor type (Temperature, Power, …); picks the unit and device class.</summary>
     public string Type { get; set; } = "";
 }
 
-public enum DisplayBackend { [Description("Automatic")] Auto, [Description("Windows display API only")] Native, [Description("DisplayConfig PowerShell module")] PowerShellModule }
+public enum DisplayBackend { [Description("Automatic")] Auto, [Description("KDE Plasma (kscreen-doctor)")] KScreen, [Description("wlroots compositors (wlr-randr)")] WlrRandr, [Description("X11 (xrandr)")] XRandr }
 
 public sealed class DisplaySettings : FeatureSettings
 {
     [Setting("Displays", Order = 1, Description = "Monitor ID is part of the EDID hardware ID (e.g. GSM5BBF). Use 'Detect monitors' to fill it in. The order here is the order of the Home Assistant drop-down.")]
     public List<DisplayEntry> Displays { get; set; } = [];
 
-    [Setting("Laptop screen", Order = 2, Description = "Kept off whenever another display is connected: if Windows turns it on (e.g. because the active monitor was switched off), SensorBridge switches to the fallback display instead."), Choices(ChoiceSources.OptionalDisplays)]
+    [Setting("Laptop screen", Order = 2, Description = "Kept off whenever another display is connected: if the desktop turns it on (e.g. because the active monitor was switched off), SensorBridge switches to the fallback display instead."), Choices(ChoiceSources.OptionalDisplays)]
     public string LaptopDisplay { get; set; } = "";
 
     [Setting("Fallback display", Order = 3, Description = "Used instead of the laptop screen, and when a requested display isn't connected (e.g. a virtual display dongle). If it isn't connected either, any other connected display is used."), Choices(ChoiceSources.OptionalDisplays)]
     public string FallbackDisplay { get; set; } = "";
 
-    [Setting("Switching method", Order = 4, Description = "Auto uses the Windows display API and falls back to the DisplayConfig PowerShell module if it is installed.")]
+    [Setting("Switching method", Order = 4, Description = "Automatic picks the tool for the desktop you are using.")]
+    [JsonConverter(typeof(LenientEnumConverter<DisplayBackend>))]
     public DisplayBackend Backend { get; set; } = DisplayBackend.Auto;
 
     [Setting("Settle time after switching (seconds)", Order = 5, Min = 0, Max = 120,
@@ -274,10 +274,10 @@ public sealed class DisplayEntry
 
 public sealed class AudioSettings : FeatureSettings
 {
-    [Setting("Outputs", Order = 1, Description = "'Device name contains' is matched against the Windows playback device name. Use 'Detect devices'. The order here is the order of the Home Assistant drop-down.")]
+    [Setting("Outputs", Order = 1, Description = "'Device name contains' is matched against the playback device name. Use 'Detect devices'. The order here is the order of the Home Assistant drop-down.")]
     public List<AudioSinkEntry> Sinks { get; set; } = [];
 
-    [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60, Description = "Changes are also picked up instantly from Windows notifications.")]
+    [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60, Description = "Changes are also picked up instantly.")]
     public int PollIntervalSeconds { get; set; } = 10;
 }
 
@@ -291,7 +291,7 @@ public enum MediaDetection { [Description("Any app making sound")] AudioLevel, [
 
 public sealed class MediaSettings : FeatureSettings
 {
-    [Setting("Detection", Order = 1, Description = "Audio level: any app producing sound. Media session: an app reporting 'playing' to Windows.")]
+    [Setting("Detection", Order = 1, Description = "Audio level: any app producing sound. Media session: an app reporting 'playing' over MPRIS.")]
     public MediaDetection Detection { get; set; } = MediaDetection.AudioLevel;
 
     [Setting("Audio level threshold", Order = 2, Min = 0, Max = 1)]
@@ -312,18 +312,18 @@ public sealed class IdleSettings : FeatureSettings
 
 public sealed class PowerProfileSettings : FeatureSettings
 {
-    [Setting("Power modes", Order = 1, Description = "Windows 11 power mode overlay GUIDs. A GUID prefix is resolved from the registry. GPU power is set through OmenMon when the mode changes, and after startup and sleep; leave it empty to not change it.")]
+    [Setting("Power modes", Order = 1, Description = "power-profiles-daemon profiles: performance, balanced or power-saver. Windows power mode GUIDs are understood too. GPU power (OmenMon) is kept for Windows but not supported on Linux.")]
     public List<PowerProfileEntry> Profiles { get; set; } =
     [
-        new() { Name = "Performance", Guid = "ded574b5-45a0-4f42-8737-46345c09c238", GpuPower = DefaultGpuPower("Performance") },
-        new() { Name = "Balanced", Guid = "00000000-0000-0000-0000-000000000000", GpuPower = DefaultGpuPower("Balanced") },
-        new() { Name = "Eco", Guid = "961cc777-2547-4f9d-8174-7d86181b8a7a", GpuPower = DefaultGpuPower("Eco") },
+        new() { Name = "Performance", Guid = "performance", GpuPower = DefaultGpuPower("Performance") },
+        new() { Name = "Balanced", Guid = "balanced", GpuPower = DefaultGpuPower("Balanced") },
+        new() { Name = "Eco", Guid = "power-saver", GpuPower = DefaultGpuPower("Eco") },
     ];
 
     [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60)]
     public int PollIntervalSeconds { get; set; } = 5;
 
-    [Setting("OmenMon.exe path", Order = 3, Description = "Leave empty to use the copy of OmenMon that's running, or the one last seen running.")]
+    /// <summary>Windows only; kept so a settings file can be shared.</summary>
     public string OmenMonPath { get; set; } = "";
 
     internal static string DefaultGpuPower(string modeName) => modeName switch
@@ -338,16 +338,15 @@ public sealed class PowerProfileSettings : FeatureSettings
 public sealed class PowerProfileEntry
 {
     [Setting("Name")] public string Name { get; set; } = "";
-    [Setting("GUID")] public string Guid { get; set; } = "";
-    [Setting("GPU power"), Choices(ChoiceSources.GpuPowerLevels)] public string GpuPower { get; set; } = "";
+    [Setting("Profile")] public string Guid { get; set; } = "";
+    [Setting("GPU power (Windows only)"), Choices(ChoiceSources.GpuPowerLevels)] public string GpuPower { get; set; } = "";
 }
 
-public enum SleepMethod { [Description("Sleep (SetSuspendState)")] Native, [Description("Legacy rundll32 (as in 1.x)")] LegacyRundll32 }
+public enum SleepMethod { Native, LegacyRundll32 }
 
 public sealed class PcPowerSettings : FeatureSettings
 {
-    [Setting("Sleep method", Order = 1,
-        Description = "Native calls SetSuspendState directly. LegacyRundll32 matches SensorBridge 1.x, which hibernates instead of sleeping when hibernation is enabled.")]
+    /// <summary>Windows only; kept so a settings file can be shared.</summary>
     public SleepMethod SleepMethod { get; set; } = SleepMethod.Native;
 
     [Setting("Restart delay (seconds)", Order = 2, Min = 0, Max = 600)]
@@ -357,7 +356,7 @@ public sealed class PcPowerSettings : FeatureSettings
     public int ShutdownDelaySeconds { get; set; } = 30;
 
     [Setting("Back online after failed sleep (seconds)", Order = 4, Min = 5, Max = 600,
-        Description = "If Windows doesn't actually sleep, availability is restored after this long.")]
+        Description = "If the PC doesn't actually sleep, availability is restored after this long.")]
     public int SleepRecoverySeconds { get; set; } = 30;
 
     [Setting("Back online after failed hibernate (seconds)", Order = 5, Min = 5, Max = 600)]
@@ -366,8 +365,11 @@ public sealed class PcPowerSettings : FeatureSettings
 
 public sealed class StreamingSettings : FeatureSettings
 {
-    [Setting("Streaming processes", Order = 1, Description = "Streaming is Active while any of these processes run (one per line, without .exe).")]
+    [Setting("Streaming processes", Order = 1, Description = "Streaming is also Active while any of these processes run (one per line).")]
     public List<string> ProcessNames { get; set; } = ["sunshine_wgc_capture"];
+
+    [Setting("Sunshine video port", Order = 1, Min = 0, Max = 65535, Description = "Sunshine only uses this UDP port while someone is streaming (its base port + 9). 0 = don't check.")]
+    public int VideoPort { get; set; } = 47998;
 
     [Setting("Grace period after remote ON (seconds)", Order = 2, Min = 0, Max = 600)]
     public int GraceSeconds { get; set; } = 30;
@@ -398,7 +400,7 @@ public sealed class SqmSettings : FeatureSettings
 {
     public SqmSettings() => Enabled = false;
 
-    [Setting("SSH host", Order = 1, Description = "Host or alias from %USERPROFILE%\\.ssh\\config. Key-based login is required.")]
+    [Setting("SSH host", Order = 1, Description = "Host or alias from ~/.ssh/config. Key-based login is required.")]
     public string SshHost { get; set; } = "router";
 
     [Setting("Status command", Order = 2)]

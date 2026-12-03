@@ -1,154 +1,88 @@
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Security.Principal;
+using System.Globalization;
 
 namespace SensorBridge.Core.Platform;
 
-/// <summary>Small Win32 calls used by several features.</summary>
+/// <summary>Small system calls used by several features.</summary>
 public static class Native
 {
-    public static bool IsElevated
-    {
-        get
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-        }
-    }
-
-    // ── Input idle time ───────────────────────────────────────────────────────
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LASTINPUTINFO
-    {
-        public uint cbSize;
-        public uint dwTime;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
-
-    /// <summary>Time since the last keyboard or mouse input in this session.</summary>
-    public static TimeSpan IdleTime()
-    {
-        var info = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
-        if (!GetLastInputInfo(ref info)) return TimeSpan.Zero;
-        var elapsed = unchecked((uint)Environment.TickCount - info.dwTime);
-        return TimeSpan.FromMilliseconds(elapsed);
-    }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    public static extern bool LockWorkStation();
-
-    // ── Memory and CPU ────────────────────────────────────────────────────────
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MEMORYSTATUSEX
-    {
-        public uint dwLength;
-        public uint dwMemoryLoad;
-        public ulong ullTotalPhys;
-        public ulong ullAvailPhys;
-        public ulong ullTotalPageFile;
-        public ulong ullAvailPageFile;
-        public ulong ullTotalVirtual;
-        public ulong ullAvailVirtual;
-        public ulong ullAvailExtendedVirtual;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX buffer);
+    private static readonly string[] Login1 = ["org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager"];
 
     public static (ulong Total, ulong Available) PhysicalMemory()
     {
-        var status = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
-        return GlobalMemoryStatusEx(ref status) ? (status.ullTotalPhys, status.ullAvailPhys) : (0, 0);
+        try { return ParseMemInfo(File.ReadLines("/proc/meminfo")); }
+        catch (IOException) { return (0, 0); }
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    internal static (ulong Total, ulong Available) ParseMemInfo(IEnumerable<string> lines)
+    {
+        ulong total = 0, available = 0;
+        foreach (var line in lines)
+        {
+            var parts = line.Split([' ', ':'], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2 || !ulong.TryParse(parts[1], out var kib)) continue;
+            if (parts[0] == "MemTotal") total = kib * 1024;
+            else if (parts[0] == "MemAvailable") available = kib * 1024;
+        }
+        return (total, available);
+    }
 
     private static (long Idle, long Total)? _lastCpuTimes;
 
     /// <summary>Overall CPU utilisation since the previous call (first call returns 0).</summary>
     public static double CpuUsagePercent()
     {
-        if (!GetSystemTimes(out var idle, out var kernel, out var user)) return 0;
-        var total = kernel + user; // kernel time includes idle time
+        string line;
+        try { line = File.ReadLines("/proc/stat").First(); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { return 0; }
+        var now = ParseCpuTimes(line);
         var previous = _lastCpuTimes;
-        _lastCpuTimes = (idle, total);
-        if (previous is not { } p || total == p.Total) return 0;
-        var busy = 1.0 - (double)(idle - p.Idle) / (total - p.Total);
-        return Math.Clamp(busy * 100, 0, 100);
+        _lastCpuTimes = now;
+        if (previous is not { } p || now.Total <= p.Total) return 0;
+        return Math.Clamp(100 * (1.0 - (double)(now.Idle - p.Idle) / (now.Total - p.Total)), 0, 100);
     }
 
-    // ── Sleep / hibernate ─────────────────────────────────────────────────────
-
-    [DllImport("powrprof.dll", SetLastError = true)]
-    private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
-
-    public static void Suspend(bool hibernate)
+    /// <summary>The first eight columns; guest time is already counted in user time.</summary>
+    internal static (long Idle, long Total) ParseCpuTimes(string line)
     {
-        EnableShutdownPrivilege();
-        if (!SetSuspendState(hibernate, false, false))
-            throw new Win32Exception(Marshal.GetLastWin32Error());
+        var v = line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1).Take(8)
+            .Select(x => long.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+        return (v[3] + v[4], v.Sum()); // idle + iowait
     }
 
-    private const uint TOKEN_ADJUST_PRIVILEGES = 0x20;
-    private const uint TOKEN_QUERY = 0x8;
-    private const uint SE_PRIVILEGE_ENABLED = 0x2;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LUID { public uint LowPart; public int HighPart; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct TOKEN_PRIVILEGES
+    /// <summary>Sleeps or hibernates through systemd-logind.</summary>
+    public static async Task SuspendAsync(bool hibernate)
     {
-        public uint PrivilegeCount;
-        public LUID Luid;
-        public uint Attributes;
+        var can = await Shell.RunAsync("busctl", ["call", .. Login1, hibernate ? "CanHibernate" : "CanSuspend"]);
+        if (can.Ok && !can.Output.Contains("\"yes\""))
+            throw new InvalidOperationException(hibernate
+                ? "This PC can't hibernate (it needs a swap partition or file at least as big as its memory, not zram)."
+                : "This PC can't sleep, or sleeping isn't allowed.");
+        Check(await Shell.RunAsync("busctl", ["call", .. Login1, hibernate ? "Hibernate" : "Suspend", "b", "false"], TimeSpan.FromSeconds(60)));
     }
 
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
-
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool LookupPrivilegeValue(string? systemName, string name, out LUID luid);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES newState, uint length, IntPtr previous, IntPtr returnLength);
-
-    [DllImport("kernel32.dll")]
-    private static extern bool CloseHandle(IntPtr handle);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
-
-    /// <summary>SetSuspendState needs SeShutdownPrivilege, which every user has but which is disabled by default.</summary>
-    private static void EnableShutdownPrivilege()
+    /// <summary>Like shutdown.exe /t: carried out by the system, so it happens even if SensorBridge quits.</summary>
+    public static async Task ScheduleShutdownAsync(bool restart, int delaySeconds)
     {
-        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out var token)) return;
-        try
-        {
-            if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out var luid)) return;
-            var privileges = new TOKEN_PRIVILEGES { PrivilegeCount = 1, Luid = luid, Attributes = SE_PRIVILEGE_ENABLED };
-            AdjustTokenPrivileges(token, false, ref privileges, 0, IntPtr.Zero, IntPtr.Zero);
-        }
-        finally
-        {
-            CloseHandle(token);
-        }
+        var at = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + delaySeconds * 1000L) * 1000;
+        Check(await Shell.RunAsync("busctl", ["call", .. Login1, "ScheduleShutdown", "st", restart ? "reboot" : "poweroff", at.ToString(CultureInfo.InvariantCulture)]));
     }
 
-    // ── Windows 11 power mode overlay ─────────────────────────────────────────
+    public static async Task CancelShutdownAsync() =>
+        Check(await Shell.RunAsync("busctl", ["call", .. Login1, "CancelScheduledShutdown"]));
 
-    [DllImport("powrprof.dll")]
-    private static extern uint PowerGetEffectiveOverlayScheme(out Guid overlay);
+    /// <summary>"auto" is the caller's own session, or the user's graphical one when started by a user service.</summary>
+    public static async Task LockAsync() =>
+        Check(await Shell.RunAsync("busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "Lock"));
 
-    [DllImport("powrprof.dll")]
-    private static extern uint PowerSetActiveOverlayScheme(ref Guid overlay);
+    private static void Check(ShellResult result)
+    {
+        if (!result.Ok) throw new InvalidOperationException(result.Message);
+    }
 
-    public static Guid? GetPowerOverlay() => PowerGetEffectiveOverlayScheme(out var g) == 0 ? g : null;
+    /// <summary>Desktop notification (silently does nothing without notify-send).</summary>
+    public static void Notify(string title, string text) =>
+        _ = Shell.RunAsync("notify-send", ["-a", "SensorBridge", "-i", "sensorbridge", "--", title, text]);
 
-    public static bool SetPowerOverlay(Guid overlay) => PowerSetActiveOverlayScheme(ref overlay) == 0;
+    /// <summary>Opens a file, folder or link with the desktop's default app.</summary>
+    public static void Open(string target) => _ = Shell.RunAsync("xdg-open", [target]);
 }

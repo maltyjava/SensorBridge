@@ -67,30 +67,36 @@ public abstract class SettingField : ObservableObject
 public sealed class BoolField(object t, PropertyInfo p, SettingAttribute a) : SettingField(t, p, a)
 {
     public override object? Value => Read();
-    public bool IsOn { get => (bool)Read()!; set => Write(value); }
+    public bool IsOn { get => (bool)Read()!; set { if (value != IsOn) Write(value); } }
 }
 
 public sealed class TextField(object t, PropertyInfo p, SettingAttribute a, bool secret) : SettingField(t, p, a)
 {
     public bool IsSecret { get; } = secret;
+    public char PasswordChar => IsSecret ? '•' : '\0';
     public override object? Value => Read();
-    public string Text { get => (string?)Read() ?? ""; set => Write(value); }
+    public string Text { get => (string?)Read() ?? ""; set { if ((value ?? "") != Text) Write(value ?? ""); } }
 }
 
 public sealed class NumberField(object t, PropertyInfo p, SettingAttribute a) : SettingField(t, p, a)
 {
     public bool IsInteger { get; } = p.PropertyType == typeof(int);
-    public double Minimum { get; } = double.IsNaN(a.Min) ? (p.PropertyType == typeof(int) ? int.MinValue : double.MinValue) : a.Min;
-    public double Maximum { get; } = double.IsNaN(a.Max) ? (p.PropertyType == typeof(int) ? int.MaxValue : double.MaxValue) : a.Max;
+    public decimal Minimum { get; } = double.IsNaN(a.Min) ? int.MinValue : (decimal)a.Min;
+    public decimal Maximum { get; } = double.IsNaN(a.Max) ? int.MaxValue : (decimal)a.Max;
+    public decimal Step { get; } = p.PropertyType == typeof(int) ? 1 : a.Max <= 1 ? 0.001m : 0.5m;
+    public string Format => IsInteger ? "0" : "0.####";
     public override object? Value => Read();
 
-    public double Number
+    /// <summary>Null while the box is empty; the setting then keeps its value.</summary>
+    public decimal? Number
     {
-        get => Convert.ToDouble(Read());
+        get => Convert.ToDecimal(Read());
         set
         {
-            var clamped = Math.Clamp(value, Minimum, Maximum);
-            Write(IsInteger ? (int)Math.Round(clamped) : clamped);
+            if (value is not { } v) return;
+            var clamped = Math.Clamp(v, Minimum, Maximum);
+            object result = IsInteger ? (int)Math.Round(clamped) : (double)clamped;
+            if (!result.Equals(Read())) Write(result);
         }
     }
 }
@@ -115,7 +121,7 @@ public sealed class ChoiceField : SettingField
         get => IsEnum && Read() is Enum e ? EnumLabels.Label(e) : Read()?.ToString() ?? "";
         set
         {
-            if (value is null) return;
+            if (value is null || value == Selected) return;
             if (!IsEnum) Write(value);
             else if (Enum.GetValues(Property.PropertyType).Cast<Enum>().FirstOrDefault(v => EnumLabels.Label(v) == value) is { } parsed) Write(parsed);
         }
@@ -145,7 +151,7 @@ public sealed class StringListField(object t, PropertyInfo p, SettingAttribute a
     public string Text
     {
         get => string.Join(Environment.NewLine, (IEnumerable<string>)Read()!);
-        set => Write(value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList());
+        set => Write((value ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList());
     }
 }
 

@@ -2,15 +2,14 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
 using SensorBridge.Core.Audio;
 using SensorBridge.Core.HomeAssistant;
+using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
-using Windows.Media.Control;
 
 namespace SensorBridge.Core.Features;
 
 public sealed partial class MediaFeature(FeatureContext context, AudioService audio) : FeatureBase<MediaSettings>(context)
 {
-    private GlobalSystemMediaTransportControlsSessionManager? _sessions;
-    private bool _sessionsUnavailable;
+    private bool _loggedUnavailable;
 
     public override string Id => "media";
     public override string DisplayName => "Media";
@@ -32,7 +31,7 @@ public sealed partial class MediaFeature(FeatureContext context, AudioService au
     {
         var s = Settings;
         var audioPlaying = s.Detection != MediaDetection.MediaSession && await audio.MaxSessionPeakAsync() > s.PeakThreshold;
-        var media = s.Detection != MediaDetection.AudioLevel || s.PublishNowPlaying ? await CurrentMediaAsync() : null;
+        var media = s.Detection != MediaDetection.AudioLevel || s.PublishNowPlaying ? await CurrentMediaAsync(ct) : null;
         var sessionPlaying = media?.Status == "playing";
 
         IsPlaying = s.Detection switch
@@ -55,25 +54,16 @@ public sealed partial class MediaFeature(FeatureContext context, AudioService au
             });
     }
 
-    private sealed record MediaInfo(string? Title, string? Artist, string? Album, string? App, string Status);
-
-    private async Task<MediaInfo?> CurrentMediaAsync()
+    private async Task<MediaInfo?> CurrentMediaAsync(CancellationToken ct)
     {
-        if (_sessionsUnavailable) return null;
         try
         {
-            _sessions ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            var session = _sessions.GetCurrentSession();
-            if (session is null) return null;
-            var props = await session.TryGetMediaPropertiesAsync();
-            var status = session.GetPlaybackInfo().PlaybackStatus.ToString().ToLowerInvariant();
-            return new MediaInfo(props?.Title, props?.Artist, props?.AlbumTitle, session.SourceAppUserModelId, status);
+            return await Mpris.CurrentAsync(ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Some Windows builds refuse media sessions to elevated processes; keep working without them.
-            _sessionsUnavailable = true;
-            Log.LogWarning("Now-playing information is unavailable: {Message}", ex.Message);
+            if (!_loggedUnavailable) Log.LogWarning("Now-playing information is unavailable: {Message}", ex.Message);
+            _loggedUnavailable = true;
             return null;
         }
     }

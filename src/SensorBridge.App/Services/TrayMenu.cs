@@ -1,0 +1,216 @@
+using System.ComponentModel;
+using Avalonia.Controls;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Microsoft.Extensions.Logging;
+using SensorBridge.App.ViewModels;
+using SensorBridge.Core.Features;
+using SensorBridge.Core.Mqtt;
+using SensorBridge.Core.Platform;
+using SensorBridge.Core.Settings;
+
+namespace SensorBridge.App.Services;
+
+/// <summary>Tray icon with quick controls. The desktop reads the menu over D-Bus, so it is rebuilt whenever something in it changes.</summary>
+public sealed class TrayMenu : IDisposable
+{
+    private readonly FeatureHost _host;
+    private readonly MqttConnection _mqtt;
+    private readonly AutostartService _autostart;
+    private readonly UpdateService _updates;
+    private readonly SettingsStore _settings;
+    private readonly ILogger<TrayMenu> _log;
+    private readonly TrayIcon _icon;
+    private readonly DispatcherTimer _rebuild = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    private MqttConnectionState _lastState;
+
+    public TrayMenu(FeatureHost host, MqttConnection mqtt, AutostartService autostart, UpdateService updates, SettingsStore settings, ILogger<TrayMenu> log)
+    {
+        _host = host;
+        _mqtt = mqtt;
+        _autostart = autostart;
+        _updates = updates;
+        _settings = settings;
+        _log = log;
+
+        using var stream = AssetLoader.Open(new Uri("avares://SensorBridge/Assets/icon.png"));
+        _icon = new TrayIcon { Icon = new WindowIcon(stream), ToolTipText = "SensorBridge", IsVisible = false };
+        _icon.Clicked += (_, _) => App.Current.ShowMainWindow();
+        _rebuild.Tick += (_, _) =>
+        {
+            _rebuild.Stop();
+            Rebuild();
+        };
+
+        foreach (var feature in host.Features) feature.PropertyChanged += OnFeatureChanged;
+        mqtt.PropertyChanged += (_, e) => Ui.Post(() =>
+        {
+            if (e.PropertyName == nameof(MqttConnection.State)) OnConnectionChanged();
+            _rebuild.Start();
+        });
+        updates.PropertyChanged += (_, e) => Ui.Post(() =>
+        {
+            if (e.PropertyName != nameof(UpdateService.AvailableVersion)) return;
+            if (updates.AvailableVersion is { } v)
+                Notify("Update available", $"SensorBridge {v} is ready to install. Open SensorBridge → About to update.");
+            _rebuild.Start();
+        });
+    }
+
+    /// <summary>Sensor values change constantly and aren't in the menu.</summary>
+    private void OnFeatureChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(IFeature.State) or nameof(DisplayFeature.ActiveDisplay) or nameof(DisplayFeature.Options)
+            or nameof(AudioFeature.CurrentSink) or nameof(AudioFeature.SinkNames)
+            or nameof(PowerProfileFeature.CurrentProfile) or nameof(PowerProfileFeature.ProfileNames)
+            or nameof(CoolerFeature.IsOn) or nameof(CoolerFeature.Preset) or nameof(CoolerFeature.PresetNames))
+            Ui.Post(_rebuild.Start);
+    }
+
+    public void Show()
+    {
+        Rebuild();
+        TrayIcon.SetIcons(App.Current, [_icon]);
+        _icon.IsVisible = true;
+        UpdateTooltip();
+    }
+
+    public void Hide() => Ui.Post(() => _icon.IsVisible = false);
+
+    public void Notify(string title, string text)
+    {
+        if (_settings.Current.General.ShowNotifications) Native.Notify(title, text);
+    }
+
+    private void OnConnectionChanged()
+    {
+        var state = _mqtt.State;
+        UpdateTooltip();
+        if (state == MqttConnectionState.Error && _lastState != MqttConnectionState.Error)
+            Notify("SensorBridge can't reach MQTT", _mqtt.StatusText);
+        _lastState = state;
+    }
+
+    private void UpdateTooltip()
+    {
+        var status = _mqtt.State switch
+        {
+            MqttConnectionState.Connected => "connected",
+            MqttConnectionState.Connecting => "connecting…",
+            MqttConnectionState.Disabled => "MQTT off",
+            _ => "not connected",
+        };
+        _icon.ToolTipText = $"SensorBridge — {status}";
+    }
+
+    private void Rebuild()
+    {
+        var menu = new NativeMenu();
+        var items = menu.Items;
+
+        items.Add(new NativeMenuItem($"SensorBridge — {_mqtt.StatusText}") { IsEnabled = false });
+        items.Add(UiItem("Open SensorBridge", () => App.Current.ShowMainWindow()));
+        items.Add(new NativeMenuItemSeparator());
+
+        var display = _host.Get<DisplayFeature>();
+        if (display.IsRunning)
+            items.Add(Submenu("Active display", display.Options.Select(o => Item(o, o == display.ActiveDisplay, () => display.SelectAsync(o)))));
+
+        var audio = _host.Get<AudioFeature>();
+        if (audio.IsRunning)
+            items.Add(Submenu("Audio output", audio.SinkNames.Select(o => Item(o, o == audio.CurrentSink, () => audio.SelectAsync(o)))));
+
+        var power = _host.Get<PowerProfileFeature>();
+        if (power.IsRunning)
+            items.Add(Submenu("Power mode", power.ProfileNames.Select(o => Item(o, o == power.CurrentProfile, () => power.SelectAsync(o)))));
+
+        var cooler = _host.Get<CoolerFeature>();
+        if (cooler.IsRunning)
+            items.Add(Submenu("Laptop cooler",
+            [
+                Item("On", cooler.IsOn, () => cooler.SetPowerAsync(true)),
+                Item("Off", !cooler.IsOn, () => cooler.SetPowerAsync(false)),
+                new NativeMenuItemSeparator(),
+                .. cooler.PresetNames.Select(p => Item(p, cooler.Preset == p, () => cooler.SetPresetAsync(p))),
+            ]));
+
+        var sqm = _host.Get<SqmFeature>();
+        if (sqm.IsRunning || sqm.State == FeatureState.Warning)
+            items.Add(Submenu("Router SQM",
+            [
+                Item("On", sqm.IsOn == true, () => sqm.SetAsync(true)),
+                Item("Off", sqm.IsOn == false, () => sqm.SetAsync(false)),
+            ]));
+
+        var away = _host.Get<AwayModeFeature>();
+        if (away.IsRunning)
+            items.Add(Item("Away mode", away.IsOn, () => away.SetAsync(!away.IsOn)));
+
+        var pc = _host.Get<PcPowerFeature>();
+        if (pc.IsRunning)
+        {
+            items.Add(new NativeMenuItemSeparator());
+            items.Add(Submenu("PC",
+            [
+                Item("Lock", null, pc.LockAsync),
+                Item("Sleep", null, pc.SleepAsync),
+                Item("Hibernate", null, pc.HibernateAsync),
+                Item("Restart…", null, pc.RestartAsync, confirm: "Restart the PC?"),
+                Item("Shut down…", null, pc.ShutdownAsync, confirm: "Shut down the PC?"),
+                Item("Cancel restart/shutdown", null, pc.CancelShutdownAsync),
+            ]));
+        }
+
+        items.Add(new NativeMenuItemSeparator());
+        items.Add(Item("Start at sign-in", _autostart.IsEnabled, () => Task.Run(() =>
+        {
+            var ok = _autostart.IsEnabled ? _autostart.Disable() : _autostart.Enable();
+            if (!ok) Notify("Autostart", "The startup service couldn't be changed.");
+            Ui.Post(_rebuild.Start);
+        })));
+        items.Add(_updates.AvailableVersion is { } version
+            ? Item($"Install update {version}", null, _updates.InstallAsync)
+            : Item("Check for updates", null, _updates.CheckAsync));
+        items.Add(UiItem("Settings", () => App.Current.ShowPage("Settings")));
+        items.Add(new NativeMenuItemSeparator());
+        items.Add(UiItem("Quit", () => _ = App.Current.QuitAsync()));
+        _icon.Menu = menu;
+    }
+
+    private static NativeMenuItem Submenu(string title, IEnumerable<NativeMenuItemBase> children)
+    {
+        var menu = new NativeMenu();
+        foreach (var child in children) menu.Items.Add(child);
+        return new NativeMenuItem(title) { Menu = menu };
+    }
+
+    private static NativeMenuItem UiItem(string text, Action action)
+    {
+        var item = new NativeMenuItem(text);
+        item.Click += (_, _) => Ui.Post(action);
+        return item;
+    }
+
+    /// <param name="isChecked">Null for actions that are never ticked.</param>
+    private NativeMenuItemBase Item(string text, bool? isChecked, Func<Task> action, string? confirm = null)
+    {
+        var item = new NativeMenuItem(text);
+        if (isChecked is { } on)
+        {
+            item.ToggleType = MenuItemToggleType.CheckBox;
+            item.IsChecked = on;
+        }
+        item.Click += async (_, _) =>
+        {
+            if (confirm is not null && !await Ui.ConfirmAsync("SensorBridge", confirm, "OK")) return;
+            _ = Task.Run(async () =>
+            {
+                try { await action(); }
+                catch (Exception ex) { _log.LogError(ex, "Tray action '{Action}' failed", text); }
+            });
+        };
+        return item;
+    }
+
+    public void Dispose() => _rebuild.Stop();
+}

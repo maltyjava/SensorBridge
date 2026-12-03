@@ -9,7 +9,7 @@ public static class SleepRestore
     public static readonly TimeSpan OffCountsAsSleepWithin = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// The state to restore after waking: the state when Windows went to sleep, unless the cooler was
+    /// The state to restore after waking: the state when the PC went to sleep, unless the cooler was
     /// switched off shortly before sleeping, in which case the state from before that OFF.
     /// </summary>
     public static CoolerSnapshot StateBeforeSleep(CoolerSnapshot atSuspend, CoolerSnapshot? beforeLastOff, DateTime? lastOffAt, DateTime suspendAt)

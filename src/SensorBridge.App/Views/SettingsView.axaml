@@ -1,0 +1,116 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.SettingsView" x:Name="Root">
+    <Grid Margin="20,20,0,0" ColumnDefinitions="230,*">
+        <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Settings" Classes="title" Margin="8,0,0,12" />
+            <ListBox ItemsSource="{Binding Sections}" SelectedItem="{Binding SelectedSection}" Background="Transparent">
+                <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" /></DataTemplate></ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+        <Grid Grid.Column="1" RowDefinitions="*,Auto">
+            <ScrollViewer>
+                <StackPanel Margin="16,0,28,16">
+                    <TextBlock Text="{Binding SelectedSection.Title}" Classes="section" Margin="0,8,0,4" />
+                    <TextBlock Text="{Binding SelectedSection.Description}" Classes="caption" Margin="0,0,0,14" />
+                    <ItemsControl ItemsSource="{Binding Fields}" />
+
+                    <StackPanel DataContext="{Binding Tools}" Margin="0,8,0,0">
+                        <TextBlock Text="{Binding ToolMessage}" Classes="caption" Margin="0,0,0,8" IsVisible="{Binding ToolMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+                        <Border Classes="card" IsVisible="{Binding #Root.DataContext.CurrentTools, Converter={StaticResource EqualsText}, ConverterParameter=General}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding AutostartEnabled, Mode=TwoWay}" />
+                                    <StackPanel>
+                                        <TextBlock Text="Start at sign-in" FontSize="14" />
+                                        <TextBlock Classes="caption" Text="Installs a systemd user service that starts SensorBridge with your desktop session." />
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock Classes="caption" IsVisible="{Binding AutostartPointsElsewhere}"
+                                           Text="The startup service starts a different copy of SensorBridge. Turn 'Start at sign-in' on to replace it." />
+                                <Button Margin="0,12,0,0" Content="Open data folder" Command="{Binding OpenDataFolderCommand}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="card" IsVisible="{Binding #Root.DataContext.CurrentTools, Converter={StaticResource EqualsText}, ConverterParameter=Mqtt}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding Mqtt.StatusText}" TextWrapping="Wrap" />
+                                <TextBlock Classes="caption" Margin="0,10,0,6" Text="Retained command messages (left behind by scripts or tools) can re-trigger actions every time SensorBridge reconnects. This deletes them from the broker." />
+                                <Button Content="Clear retained commands" Command="{Binding ClearRetainedCommandsCommand}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="card" IsVisible="{Binding #Root.DataContext.CurrentTools, Converter={StaticResource EqualsText}, ConverterParameter=Updates}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding Updates.Status}" TextWrapping="Wrap" />
+                                <Button Margin="0,10,0,0" Content="Check now" Command="{Binding CheckForUpdatesCommand}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="card" IsVisible="{Binding #Root.DataContext.CurrentTools, Converter={StaticResource EqualsText}, ConverterParameter=hardware}">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Open Sensors page" Command="{Binding OpenSensorsCommand}" />
+                                <TextBlock Classes="caption" VerticalAlignment="Center" Text="Any sensor found can be published as its own Home Assistant entity." />
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="card" IsVisible="{Binding #Root.DataContext.CurrentTools, Converter={StaticResource EqualsText}, ConverterParameter=displays}">
+                            <StackPanel>
+                                <Button Content="Detect monitors" Command="{Binding DetectMonitorsCommand}" />
+                                <ItemsControl Margin="0,10,0,0" ItemsSource="{Binding Monitors}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="0,3">
+                                                <Button DockPanel.Dock="Right" Content="Add" Command="{Binding #Root.DataContext.Tools.AddMonitorCommand}" CommandParameter="{Binding}" />
+                                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding MonitorId, StringFormat='ID {0}'}" />
+                                                    <TextBlock Text="{Binding IsActive, Converter={StaticResource BoolToText}, ConverterParameter='· on|· off'}" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="card" IsVisible="{Binding #Root.DataContext.CurrentTools, Converter={StaticResource EqualsText}, ConverterParameter=audio}">
+                            <StackPanel>
+                                <Button Content="Detect devices" Command="{Binding DetectAudioCommand}" />
+                                <ItemsControl Margin="0,10,0,0" ItemsSource="{Binding AudioDevices}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="0,3">
+                                                <Button DockPanel.Dock="Right" Content="Add" Command="{Binding #Root.DataContext.Tools.AddAudioCommand}" CommandParameter="{Binding}" />
+                                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" />
+                                                    <TextBlock Text="{Binding IsActive, Converter={StaticResource BoolToText}, ConverterParameter='· connected|· not connected'}" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <Border Grid.Row="1" Padding="16,10,28,14" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               Classes.error="{Binding MessageIsError}">
+                        <TextBlock.Styles><Style Selector="TextBlock.error"><Setter Property="Foreground" Value="IndianRed" /></Style></TextBlock.Styles>
+                    </TextBlock>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Left" Content="Open settings file" Command="{Binding OpenSettingsFileCommand}" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                            <TextBlock Text="Unsaved changes" Classes="caption" VerticalAlignment="Center" IsVisible="{Binding IsDirty}" />
+                            <Button Content="Revert" Command="{Binding RevertCommand}" IsEnabled="{Binding IsDirty}" />
+                            <Button Content="Save" Classes="accent" Command="{Binding SaveCommand}" IsEnabled="{Binding IsDirty}" />
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

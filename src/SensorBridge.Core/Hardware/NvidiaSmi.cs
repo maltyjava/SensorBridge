@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace SensorBridge.Core.Hardware;
 
-/// <summary>Reads NVIDIA GPU sensors from nvidia-smi, used only when LibreHardwareMonitor has no GPU data.</summary>
+/// <summary>Reads NVIDIA GPU sensors from nvidia-smi, used only when NVML has no GPU data.</summary>
 public static class NvidiaSmi
 {
     private static readonly string[] Keys =

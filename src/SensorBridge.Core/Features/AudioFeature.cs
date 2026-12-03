@@ -28,19 +28,19 @@ public sealed partial class AudioFeature(FeatureContext context, AudioService au
     protected override Task OnStartAsync(CancellationToken ct)
     {
         SinkNames = Settings.Sinks.Select(s => s.Name).ToList();
-        audio.Changed += OnWindowsChanged;
+        audio.Changed += OnAudioChanged;
         RunEvery(() => TimeSpan.FromSeconds(Settings.PollIntervalSeconds), _ => RunSilentlyAsync(() => CheckAsync()), "Audio refresh");
         return Task.CompletedTask;
     }
 
     protected override Task OnStopAsync()
     {
-        audio.Changed -= OnWindowsChanged;
+        audio.Changed -= OnAudioChanged;
         return Task.CompletedTask;
     }
 
-    /// <summary>Windows notifications can arrive in bursts; coalesce them into one refresh.</summary>
-    private void OnWindowsChanged()
+    /// <summary>Notifications can arrive in bursts; coalesce them into one refresh.</summary>
+    private void OnAudioChanged()
     {
         if (Interlocked.Exchange(ref _refreshQueued, 1) == 1) return;
         _ = Task.Run(async () =>
@@ -59,7 +59,7 @@ public sealed partial class AudioFeature(FeatureContext context, AudioService au
     }
 
     /// <summary>
-    /// Away mode locks the audio output, but Windows can still change the default by itself (e.g. to a
+    /// Away mode locks the audio output, but the desktop can still change the default by itself (e.g. to a
     /// monitor's speakers when it is switched on). Switch back to the away output when it does.
     /// </summary>
     private async Task KeepAwaySinkAsync()

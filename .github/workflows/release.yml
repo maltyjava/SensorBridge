@@ -1,17 +1,21 @@
-name: Release
+name: Release (Linux)
 
-# Push a tag like v2.1.0 to build, package and publish a release.
-# Installed copies of SensorBridge pick it up through their automatic update check.
+# Push a tag like linux-v2.1.0 to build, package and publish an AppImage.
+# Plain v* tags stay reserved for Windows releases from main.
 on:
   push:
-    tags: ['v*.*.*']
+    tags: ['linux-v*.*.*']
 
 permissions:
   contents: write
 
 jobs:
   release:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+      REPO_URL: https://github.com/${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
@@ -20,37 +24,26 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Version from tag
-        shell: pwsh
-        run: '"VERSION=$("${{ github.ref_name }}".TrimStart("v"))" >> $env:GITHUB_ENV'
+        run: echo "VERSION=${TAG#linux-v}" >> "$GITHUB_ENV"
 
       - name: Test
         run: dotnet test SensorBridge.slnx -c Release
 
       - name: Publish
-        run: dotnet publish src/SensorBridge.App -c Release -r win-x64 --self-contained true -o publish -p:Version=${{ env.VERSION }}
+        run: dotnet publish src/SensorBridge.App -c Release -r linux-x64 --self-contained true -o publish -p:Version=$VERSION
 
       - name: Install Velopack CLI
         run: dotnet tool install -g vpk --version 1.2.161
 
-      - name: Download previous release (for delta updates)
-        continue-on-error: true
-        run: vpk download github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} --outputDir releases
-
       - name: Package
         run: >
-          vpk pack --packId SensorBridge --packVersion ${{ env.VERSION }} --packDir publish --mainExe SensorBridge.exe
-          --packTitle SensorBridge --packAuthors "Nalin Mahi" --icon assets/icon.ico --outputDir releases
-
-      - name: Build installer wizard
-        shell: pwsh
-        run: ./installer/build-installer.ps1 -Version ${{ env.VERSION }} -ReleasesDir releases
+          vpk pack --packId SensorBridge --packVersion "$VERSION" --packDir publish --mainExe SensorBridge
+          --packTitle SensorBridge --packAuthors "Nalin Mahi" --icon assets/icon.png --outputDir releases
 
       - name: Upload to GitHub Releases
         run: >
-          vpk upload github --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }}
-          --outputDir releases --publish --releaseName "SensorBridge ${{ env.VERSION }}" --tag ${{ github.ref_name }}
+          vpk upload github --repoUrl "$REPO_URL" --token "$GH_TOKEN" --outputDir releases
+          --publish --releaseName "SensorBridge $VERSION (Linux)" --tag "$TAG"
 
-      - name: Upload installer wizard
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload ${{ github.ref_name }} releases/SensorBridge-Setup.exe --clobber
+      - name: Keep the Windows release marked as latest
+        run: gh release edit "$TAG" --latest=false

@@ -13,6 +13,8 @@ public sealed partial class IdleFeature(FeatureContext context) : FeatureBase<Id
     public override string Description => "Active/Idle state from keyboard and mouse input, and when you were last active.";
     public override string Icon => "Person24";
 
+    private IdleMonitor? _idle;
+
     [ObservableProperty] public partial bool IsActive { get; private set; }
     [ObservableProperty] public partial DateTimeOffset LastActive { get; private set; } = DateTimeOffset.UtcNow;
 
@@ -20,16 +22,28 @@ public sealed partial class IdleFeature(FeatureContext context) : FeatureBase<Id
 
     protected override Task OnStartAsync(CancellationToken ct)
     {
-        RunEvery(TimeSpan.FromSeconds(1), _ =>
+        _idle = new IdleMonitor(Log);
+        RunEvery(TimeSpan.FromSeconds(1), async token =>
         {
-            var idle = Native.IdleTime();
+            if (await _idle.IdleTimeAsync(token) is not { } idle)
+            {
+                SetStatus(FeatureState.Warning, "This desktop doesn't report idle time (on X11, install xprintidle).");
+                return;
+            }
+            if (State == FeatureState.Warning) SetStatus(FeatureState.Running, "");
             IsActive = idle.TotalSeconds < Settings.ActiveThresholdSeconds;
             var last = DateTimeOffset.UtcNow - idle;
             LastActive = new DateTimeOffset(last.Ticks - last.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
             Publish("sensors/idle_state", IsActive ? "Active" : "Idle");
             Publish("sensors/last_active", LastActive.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture));
-            return Task.CompletedTask;
         }, "Idle check");
+        return Task.CompletedTask;
+    }
+
+    protected override Task OnStopAsync()
+    {
+        _idle?.Dispose();
+        _idle = null;
         return Task.CompletedTask;
     }
 

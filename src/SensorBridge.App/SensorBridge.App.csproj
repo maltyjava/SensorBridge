@@ -2,35 +2,17 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <UseWPF>true</UseWPF>
-    <!-- Only for the tray icon (System.Windows.Forms.NotifyIcon). -->
-    <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>SensorBridge</AssemblyName>
     <RootNamespace>SensorBridge.App</RootNamespace>
-    <ApplicationIcon>..\..\assets\icon.ico</ApplicationIcon>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
     <StartupObject>SensorBridge.App.Program</StartupObject>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
-    <!-- DPI awareness comes from app.manifest (needed by WPF); WinForms is only used for the tray icon. -->
-    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <!-- Views bind to view models of several types; reflection bindings keep the XAML simple. -->
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- WPF and WinForms both define Application, MessageBox, etc.; keep WinForms out of global usings. -->
-    <Using Remove="System.Windows.Forms" />
-    <Using Remove="System.Drawing" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- App.xaml is a normal page because Program.Main starts the app (Velopack must run first). -->
-    <ApplicationDefinition Remove="App.xaml" />
-    <Page Include="App.xaml" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Resource Include="..\..\assets\icon.png" Link="Assets\icon.png" />
-    <EmbeddedResource Include="..\..\assets\icon.ico" Link="Assets\icon.ico" LogicalName="SensorBridge.icon.ico" />
+    <AvaloniaResource Include="..\..\assets\icon.png" Link="Assets\icon.png" />
   </ItemGroup>
 
   <ItemGroup>
@@ -38,13 +20,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.14" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.14" />
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
     <PackageReference Include="Velopack" Version="1.2.161" />
-    <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
 
 </Project>
