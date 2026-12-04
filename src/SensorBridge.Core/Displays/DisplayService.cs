@@ -178,7 +178,7 @@ public sealed partial class DisplayService(ILogger<DisplayService> log)
         for (var i = 54; i + 18 <= 126; i += 18)
         {
             if (edid[i] == 0 && edid[i + 1] == 0 && edid[i + 3] == 0xFC)
-                return (id, System.Text.Encoding.ASCII.GetString(edid, i + 5, 13).Split('\n')[0].Trim());
+                return (id, System.Text.Encoding.ASCII.GetString(edid, i + 5, 13).Split('\n', '\0')[0].Trim()); // ends with LF, but some monitors pad with NUL
         }
         return (id, "");
     }

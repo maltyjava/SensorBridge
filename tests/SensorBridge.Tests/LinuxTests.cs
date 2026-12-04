@@ -100,6 +100,18 @@ public class DisplayToolTests
         edid[54 + 3] = 0xFC;
         "Panel\n       "u8.ToArray().AsSpan(0, 13).CopyTo(edid.AsSpan(54 + 5));
         Assert.Equal(("BOE0B67", "Panel"), DisplayService.ParseEdid(edid));
+        "Monitor\0\0\0\0\0\0"u8.CopyTo(edid.AsSpan(54 + 5));
+        Assert.Equal(("BOE0B67", "Monitor"), DisplayService.ParseEdid(edid));
+    }
+
+    [Fact]
+    public void Nul_characters_never_survive_in_settings()
+    {
+        var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(
+            """{ "displays": { "displays": [ { "name": "Monitor\\u0000", "monitorId": "XXX3400" } ] }, "mqtt": { "password": "p" } }""".Replace("\\\\", "\\"), Json.Options)!;
+        Assert.Equal("Monitor", settings.Displays.Displays.Single(d => d.MonitorId == "XXX3400").Name);
+        settings.Displays.Displays[0].Name = "A\0";
+        Assert.Equal("A", Json.Clone(settings).Displays.Displays[0].Name);
     }
 }
 

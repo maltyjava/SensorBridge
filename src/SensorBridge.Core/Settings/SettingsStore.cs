@@ -18,7 +18,7 @@ public static class Json
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter() },
+        Converters = { new JsonStringEnumConverter(), new CleanStringConverter() },
     };
 
     /// <summary>Deep copy. Secrets are not encrypted on the way through (see <see cref="SecretStringConverter.InMemory"/>).</summary>

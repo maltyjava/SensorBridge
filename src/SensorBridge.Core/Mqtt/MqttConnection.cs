@@ -181,10 +181,10 @@ public sealed partial class MqttConnection : ObservableObject
             catch (Exception ex)
             {
                 client.Dispose();
-                var reason = ex.InnerException?.Message ?? ex.Message;
-                SetState(MqttConnectionState.Error, $"Can't connect to {settings.Host}:{settings.Port}: {reason}");
+                var connectError = ex.InnerException?.Message ?? ex.Message;
+                SetState(MqttConnectionState.Error, $"Can't connect to {settings.Host}:{settings.Port}: {connectError}");
                 _log.LogWarning("MQTT connect to {Host}:{Port} failed: {Reason}. Retrying in {Delay}s",
-                    settings.Host, settings.Port, reason, (int)backoff.TotalSeconds);
+                    settings.Host, settings.Port, connectError, (int)backoff.TotalSeconds);
                 if (!await DelayAsync(backoff, ct)) return;
                 backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 60));
                 continue;
@@ -213,7 +213,17 @@ public sealed partial class MqttConnection : ObservableObject
             if (ct.IsCancellationRequested) return;
 
             var delay = TimeSpan.FromSeconds(2);
-            if (lost?.Reason == MqttClientDisconnectReason.SessionTakenOver || IsFlapping(connectedAt))
+            var reason = lost?.ReasonString ?? lost?.Exception?.Message ?? lost?.Reason.ToString() ?? "unknown";
+            var flapping = IsFlapping(connectedAt);
+            // MQTT 5 brokers say when it was a takeover; with 3.1.1 repeated drops are the only sign.
+            var takenOver = lost?.Reason == MqttClientDisconnectReason.SessionTakenOver || (flapping && settings.Protocol == MqttProtocol.V311);
+            if (!takenOver && flapping)
+            {
+                delay = TimeSpan.FromSeconds(30);
+                SetState(MqttConnectionState.Error, $"The broker keeps closing the connection ({reason})");
+                _log.LogError("The MQTT broker keeps closing the connection: {Reason}", reason);
+            }
+            else if (takenOver)
             {
                 delay = TimeSpan.FromSeconds(30);
                 var message = $"Another MQTT client using the ID '{settings.EffectiveClientId}' keeps taking over the connection. " +
@@ -223,7 +233,6 @@ public sealed partial class MqttConnection : ObservableObject
             }
             else
             {
-                var reason = lost?.ReasonString ?? lost?.Exception?.Message ?? lost?.Reason.ToString() ?? "unknown";
                 SetState(MqttConnectionState.Disconnected, $"Disconnected ({reason}), reconnecting…");
                 _log.LogWarning("MQTT disconnected: {Reason}", reason);
             }
