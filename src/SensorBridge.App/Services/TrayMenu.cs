@@ -33,7 +33,7 @@ public sealed class TrayMenu : IDisposable
         _settings = settings;
         _log = log;
 
-        using var stream = AssetLoader.Open(new Uri("avares://SensorBridge/Assets/icon.png"));
+        using var stream = AssetLoader.Open(new Uri("avares://SensorBridge/Assets/tray.png"));
         _icon = new TrayIcon { Icon = new WindowIcon(stream), ToolTipText = "SensorBridge", IsVisible = false };
         _icon.Clicked += (_, _) => App.Current.ShowMainWindow();
         _rebuild.Tick += (_, _) =>

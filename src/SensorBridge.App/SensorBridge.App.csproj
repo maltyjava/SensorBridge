@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <AvaloniaResource Include="..\..\assets\icon.png" Link="Assets\icon.png" />
+    <AvaloniaResource Include="..\..\assets\tray.png" Link="Assets\tray.png" />
   </ItemGroup>
 
   <ItemGroup>
