@@ -17,14 +17,14 @@ public class PlugInGuardTests
     public void Dongle_does_not_replace_the_monitor()
     {
         Assert.Null(Check("Monitor Internal", "Monitor"));
-        Assert.Equal(["Monitor"], Check("Virtual Monitor Internal", "Virtual"));
+        Assert.Equal(["Monitor"], Check("Virtual Monitor Internal", "Virtual")!);
     }
 
     [Fact]
     public void Multiple_mode_keeps_everything_and_adds_the_dongle()
     {
         Check("Monitor Internal", "Monitor Internal", true);
-        Assert.Equal(["Monitor", "Internal", "Virtual"], Check("Virtual Monitor Internal", "Virtual", true));
+        Assert.Equal(["Monitor", "Internal", "Virtual"], Check("Virtual Monitor Internal", "Virtual", true)!);
     }
 
     [Fact]
@@ -32,7 +32,7 @@ public class PlugInGuardTests
     {
         Check("Monitor Internal", "Monitor");
         Assert.Null(Check("Virtual Monitor Internal", "Monitor"));
-        Assert.Equal(["Monitor"], Check("Virtual Monitor Internal", "Virtual", after: 5));
+        Assert.Equal(["Monitor"], Check("Virtual Monitor Internal", "Virtual", after: 5)!);
     }
 
     [Fact]

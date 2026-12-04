@@ -15,6 +15,7 @@ public sealed class CoolerDevice : IDisposable
     private readonly object _gate = new();
     private HidStream? _stream;
     private int _reportLength = 9;
+    private byte _writeId;
     private volatile bool _stale;
     private bool _loggedMissing;
     private bool _loggedBlocked;
@@ -42,7 +43,7 @@ public sealed class CoolerDevice : IDisposable
                 try
                 {
                     var buffer = new byte[_reportLength];
-                    buffer[0] = LlanoProtocol.ReportId;
+                    buffer[0] = _writeId;
                     Array.Copy(command, 0, buffer, 1, Math.Min(command.Length, buffer.Length - 1));
                     _stream!.SetFeature(buffer);
                     return true;
@@ -66,6 +67,7 @@ public sealed class CoolerDevice : IDisposable
             try
             {
                 var buffer = new byte[_reportLength];
+                // HidSharp on Linux shifts the answer by one byte when asked for report 0.
                 buffer[0] = LlanoProtocol.ReportId;
                 _stream!.GetFeature(buffer);
                 return LlanoProtocol.Parse(buffer);
@@ -109,6 +111,7 @@ public sealed class CoolerDevice : IDisposable
         stream.ReadTimeout = 1000;
         stream.WriteTimeout = 1000;
         _stream = stream;
+        _writeId = UsesReportIds(device) ? LlanoProtocol.ReportId : (byte)0;
         _reportLength = Math.Max(9, SafeFeatureLength(device));
         if (_loggedMissing) _log.LogInformation("Cooler connected");
         _loggedMissing = false;
@@ -120,6 +123,16 @@ public sealed class CoolerDevice : IDisposable
     {
         try { return device.GetMaxFeatureReportLength(); }
         catch { return 0; }
+    }
+
+    /// <summary>
+    /// The cooler's reports are unnumbered. Windows ignores the ID then, but Linux would send a non-zero one as
+    /// data, shifting the command so the cooler ignores it.
+    /// </summary>
+    private static bool UsesReportIds(HidDevice device)
+    {
+        try { return device.GetReportDescriptor().ReportsUseID; }
+        catch { return false; }
     }
 
     private void CloseLocked()
