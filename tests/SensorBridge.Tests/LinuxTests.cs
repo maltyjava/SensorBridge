@@ -118,6 +118,16 @@ public class DisplayToolTests
 public class AudioToolTests
 {
     [Fact]
+    public void PipeWire_meter_is_hidden_and_never_uses_a_microphone()
+    {
+        var (file, args) = AudioService.MeterCommand(42, pipeWire: true);
+        Assert.Equal("pw-record", file);
+        Assert.Contains("42", args);
+        Assert.Contains(args, a => a.Contains("Stream/Input/Audio/Internal") && a.Contains("node.dont-fallback=true"));
+        Assert.Equal("parec", AudioService.MeterCommand(42, pipeWire: false).File);
+    }
+
+    [Fact]
     public void Sinks_with_an_unplugged_port_are_inactive()
     {
         var sinks = AudioService.ParseSinks("""

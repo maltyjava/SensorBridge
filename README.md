@@ -6,7 +6,7 @@ Linux PC sensors and controls for Home Assistant over MQTT, in one app with a tr
 | --- | --- |
 | Hardware sensors | hwmon, RAPL, DRM and cpufreq (sysfs), NVML for NVIDIA |
 | Displays | `kscreen-doctor` (KDE Plasma), `wlr-randr` (wlroots compositors) or `xrandr` (X11). GNOME on Wayland isn't supported |
-| Audio, media level | `pactl` and `parec` (PipeWire or PulseAudio) |
+| Audio, media level | `pactl`, and `pw-record` (PipeWire) or `parec` (PulseAudio) |
 | Now playing | MPRIS |
 | Idle detection | Wayland `ext-idle-notify`, Mutter (GNOME) or `xprintidle` (X11) |
 | Power mode | power-profiles-daemon |
@@ -24,7 +24,7 @@ Differences from Windows:
 
 ## Install
 
-Needs `busctl`, `lsblk` (systemd, util-linux), `gdbus` (glib2), `pactl`/`parec` (libpulse), and optionally `notify-send`.
+Needs `busctl`, `lsblk` (systemd, util-linux), `gdbus` (glib2), `pactl`/`parec` (libpulse), `pw-record` (PipeWire), and optionally `notify-send`.
 
 1. Download the AppImage from a `linux-v…` [release](../../releases), make it executable and run it.
 2. If SensorBridge says it needs access to hardware, click **Grant access**. It asks for the administrator password once and installs `/etc/udev/rules.d/70-sensorbridge.rules`, which lets your user read CPU power and use the cooler. SensorBridge itself never runs as root.

@@ -14,6 +14,7 @@ public sealed partial class AudioService(ILogger<AudioService> log) : IDisposabl
     private readonly object _gate = new();
     private LineWatcher? _events;
     private Action? _changed;
+    private bool? _pipeWire;
 
     /// <summary>Raised when the default device, the device list, the volume or mute changes.</summary>
     public event Action? Changed
@@ -88,7 +89,8 @@ public sealed partial class AudioService(ILogger<AudioService> log) : IDisposabl
         var streams = ParseStreams(await PactlAsync("-f", "json", "list", "sink-inputs"));
         if (streams.Count == 0) return 0;
         // Streams that are open but silent (a paused browser tab) are common, so listen to each one briefly.
-        return (await Task.WhenAll(streams.Take(8).Select(PeakAsync))).Max();
+        _pipeWire ??= Shell.Exists("pw-record") && (await PactlAsync("info")).Contains("PipeWire", StringComparison.Ordinal);
+        return (await Task.WhenAll(streams.Take(8).Select(s => PeakAsync(s, _pipeWire.Value)))).Max();
     }
 
     internal static IReadOnlyList<int> ParseStreams(string json)
@@ -100,10 +102,20 @@ public sealed partial class AudioService(ILogger<AudioService> log) : IDisposabl
             .Select(s => s.GetProperty("index").GetInt32()).ToList();
     }
 
-    private static async Task<float> PeakAsync(int stream)
+    /// <summary>
+    /// The command that writes a stream's sound to its output. On PipeWire it is an "Internal" stream, so desktops
+    /// don't show the microphone icon for it, and it never falls back to a real microphone if the stream ends.
+    /// </summary>
+    internal static (string File, string[] Args) MeterCommand(int stream, bool pipeWire) => pipeWire
+        ? ("pw-record", ["--raw", "--format", "f32", "--channels", "1", "--rate", "8000", "--latency", "50ms", "--target", stream.ToString(), "-P",
+            "{ node.name=\"SensorBridge level meter\" media.class=\"Stream/Input/Audio/Internal\" stream.monitor=true node.passive=true node.dont-fallback=true node.dont-reconnect=true }", "-"])
+        : ("parec", [$"--monitor-stream={stream}", "--raw", "--format=float32le", "--channels=1", "--rate=8000", "--latency-msec=50"]);
+
+    private static async Task<float> PeakAsync(int stream, bool pipeWire)
     {
         const int wanted = 8000 / 5 * 4; // a fifth of a second of mono 32-bit samples at 8 kHz
-        var psi = Shell.StartInfo("parec", [$"--monitor-stream={stream}", "--raw", "--format=float32le", "--channels=1", "--rate=8000", "--latency-msec=50"]);
+        var (file, args) = MeterCommand(stream, pipeWire);
+        var psi = Shell.StartInfo(file, args);
         using var limit = new CancellationTokenSource(TimeSpan.FromMilliseconds(1000));
         using var process = Process.Start(psi);
         if (process is null) return 0;
