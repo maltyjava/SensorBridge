@@ -19,6 +19,7 @@ public sealed partial class DisplayFeature(
     private DateTime _overrideUntil;
     private int _refreshQueued;
     private bool _laptopChosen;
+    private readonly PlugInGuard _plugIn = new();
     private DateTime _lastAutoSwitchAt; // last automatic switch (laptop screen or away display)
 
     public override string Id => "displays";
@@ -63,9 +64,39 @@ public sealed partial class DisplayFeature(
 
     private async Task CheckAsync(bool immediate = false)
     {
-        if (away.IsActive) await KeepAwayDisplayAsync();
-        else await KeepLaptopScreenOffAsync();
+        if (away.IsActive)
+        {
+            await KeepAwayDisplayAsync();
+            AcceptLayout();
+        }
+        else if (!await UndoPlugInLayoutAsync()) await KeepLaptopScreenOffAsync();
         await RefreshAsync(immediate);
+    }
+
+    /// <summary>Puts back the displays that the desktop turned off because another one was plugged in.</summary>
+    private async Task<bool> UndoPlugInLayoutAsync()
+    {
+        var s = Settings;
+        var monitors = displays.GetMonitors();
+        var connected = s.Displays.Where(d => monitors.Any(m => m.Matches(d.MonitorId))).Select(d => d.Name).ToList();
+        var on = s.Displays.Where(d => monitors.Any(m => m.IsActive && m.Matches(d.MonitorId))).Select(d => d.Name).ToList();
+        if (_plugIn.Check(connected, on, _manualMode, s.FallbackDisplay, s.LaptopDisplay, DateTime.UtcNow) is not { } names) return false;
+
+        var wanted = names.Select(Find).OfType<DisplayEntry>().ToList();
+        Log.LogInformation("The desktop changed the layout when a display was plugged in; switching back to {Displays}", string.Join(" + ", names));
+        if (wanted.Any(IsLaptop)) _laptopChosen = true; // it was on before
+        _lastAutoSwitchAt = DateTime.UtcNow;
+        await SetActiveAsync(wanted);
+        AcceptLayout();
+        return true;
+    }
+
+    private void AcceptLayout()
+    {
+        var monitors = displays.GetMonitors();
+        _plugIn.Accept(
+            Settings.Displays.Where(d => monitors.Any(m => m.Matches(d.MonitorId))).Select(d => d.Name),
+            Settings.Displays.Where(d => monitors.Any(m => m.IsActive && m.Matches(d.MonitorId))).Select(d => d.Name));
     }
 
     /// <summary>
@@ -218,7 +249,9 @@ public sealed partial class DisplayFeature(
     private async Task ShowAsync(IReadOnlyList<DisplayEntry> wanted, DisplayEntry? turnedOn)
     {
         _laptopChosen = wanted.Any(IsLaptop);
-        if (!await SetActiveAsync(wanted)) return;
+        var shown = await SetActiveAsync(wanted);
+        AcceptLayout();
+        if (!shown) return;
 
         // While a single display settles, report it (the desktop takes a moment to show the new layout).
         _override = !_manualMode && wanted.Count == 1 ? wanted[0].Name : null;
@@ -247,6 +280,7 @@ public sealed partial class DisplayFeature(
             _override = entry.Name;
             _overrideUntil = DateTime.UtcNow.AddSeconds(Settings.SwitchSettleSeconds);
         }
+        AcceptLayout();
         await RefreshAsync(immediate: true);
     });
 
