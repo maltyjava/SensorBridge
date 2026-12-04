@@ -72,7 +72,6 @@ public sealed class TrayMenu : IDisposable
         Rebuild();
         TrayIcon.SetIcons(App.Current, [_icon]);
         _icon.IsVisible = true;
-        UpdateTooltip();
     }
 
     public void Hide() => Ui.Post(() => _icon.IsVisible = false);
@@ -85,22 +84,9 @@ public sealed class TrayMenu : IDisposable
     private void OnConnectionChanged()
     {
         var state = _mqtt.State;
-        UpdateTooltip();
         if (state == MqttConnectionState.Error && _lastState != MqttConnectionState.Error)
             Notify("SensorBridge can't reach MQTT", _mqtt.StatusText);
         _lastState = state;
-    }
-
-    private void UpdateTooltip()
-    {
-        var status = _mqtt.State switch
-        {
-            MqttConnectionState.Connected => "connected",
-            MqttConnectionState.Connecting => "connecting…",
-            MqttConnectionState.Disabled => "MQTT off",
-            _ => "not connected",
-        };
-        _icon.ToolTipText = $"SensorBridge — {status}";
     }
 
     private void Rebuild()
