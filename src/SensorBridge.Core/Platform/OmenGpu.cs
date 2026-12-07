@@ -1,0 +1,96 @@
+namespace SensorBridge.Core.Platform;
+
+/// <summary>What the firmware reports for the GPU: custom TGP and Dynamic Boost on or off.</summary>
+public sealed record GpuPowerState(bool CustomTgp, bool DynamicBoost, int DState, int SlowdownTemp)
+{
+    /// <summary>The OmenMon level these match, or null for a mix no level uses (Dynamic Boost without custom TGP).</summary>
+    public string? Level => (CustomTgp, DynamicBoost) switch
+    {
+        (false, false) => OmenMon.BasePower,
+        (true, false) => OmenMon.ExtraPower,
+        (true, true) => OmenMon.ExtraPowerWithBoost,
+        _ => null,
+    };
+}
+
+/// <summary>
+/// HP OMEN/Victus GPU power (custom TGP and Dynamic Boost), set through the firmware's WMI method like OmenMon does
+/// on Windows. Only root can call firmware methods, so "Grant access" installs a small helper that accepts nothing
+/// but the three levels, plus a polkit rule that lets this user run it without a password.
+/// </summary>
+public static class OmenGpu
+{
+    public const string HelperPath = "/usr/local/libexec/sensorbridge-gpu-power";
+    public const string PolkitRule = "/etc/polkit-1/rules.d/49-sensorbridge.rules";
+    public const string ModulesLoad = "/etc/modules-load.d/sensorbridge.conf";
+    private const string WmiGuid = "5FB7F034-2C63-45E9-BE91-3D44E2C707E4";
+
+    /// <summary>The helper script. Its second line names its version, so an older copy is replaced.</summary>
+    internal static string Helper { get; } = ReadHelper();
+
+    private static string ReadHelper()
+    {
+        using var stream = typeof(OmenGpu).Assembly.GetManifestResourceStream("sensorbridge-gpu-power.sh")!;
+        return new StreamReader(stream).ReadToEnd();
+    }
+
+    private static string HelperVersion => Helper.Split('\n')[1];
+
+    /// <summary>An HP laptop with the WMI interface OmenMon uses.</summary>
+    public static bool IsSupported(string sys = "/sys") =>
+        ReadTrimmed(Path.Combine(sys, "class/dmi/id/board_vendor")) is "HP"
+        && Directory.Exists(Path.Combine(sys, "bus/wmi/devices"))
+        && Directory.EnumerateDirectories(Path.Combine(sys, "bus/wmi/devices"), WmiGuid + "*").Any();
+
+    /// <summary>True when this version of the helper is installed.</summary>
+    public static bool IsHelperInstalled
+    {
+        get
+        {
+            try { return File.ReadLines(HelperPath).Skip(1).FirstOrDefault() == HelperVersion; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+    }
+
+    internal static string? Argument(string level) => level switch
+    {
+        OmenMon.BasePower => "min",
+        OmenMon.ExtraPower => "med",
+        OmenMon.ExtraPowerWithBoost => "max",
+        _ => null,
+    };
+
+    /// <summary>The helper prints "custom-TGP dynamic-boost d-state slowdown-temperature".</summary>
+    internal static GpuPowerState? Parse(string output)
+    {
+        var parts = output.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 4 || !parts.All(p => int.TryParse(p, out _))) return null;
+        var n = parts.Select(int.Parse).ToArray();
+        return new GpuPowerState(n[0] != 0, n[1] != 0, n[2], n[3]);
+    }
+
+    public static Task<(GpuPowerState? State, string? Error)> GetAsync() => RunAsync("get");
+
+    public static Task<(GpuPowerState? State, string? Error)> SetAsync(string level) =>
+        Argument(level) is { } arg ? RunAsync(arg) : Task.FromResult<(GpuPowerState?, string?)>((null, $"Unknown GPU power level '{level}'"));
+
+    private static async Task<(GpuPowerState? State, string? Error)> RunAsync(string arg)
+    {
+        if (!IsHelperInstalled) return (null, "GPU power needs access: use Grant access on the dashboard.");
+        // The polkit rule installed with the helper lets this user run it without a password.
+        var result = await Shell.RunAsync("pkexec", ["--disable-internal-agent", HelperPath, arg], TimeSpan.FromSeconds(20));
+        if (result.Ok && Parse(result.Output) is { } state) return (state, null);
+        return (null, result.Code switch
+        {
+            126 or 127 => "GPU power isn't allowed for this user: use Grant access on the dashboard.",
+            3 => "GPU power needs the acpi_call kernel module (Arch: acpi_call-dkms).",
+            _ => $"GPU power couldn't be set: {result.Message}",
+        });
+    }
+
+    private static string? ReadTrimmed(string path)
+    {
+        try { return File.ReadAllText(path).Trim(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+}

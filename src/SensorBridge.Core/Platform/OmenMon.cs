@@ -1,8 +1,8 @@
 namespace SensorBridge.Core.Platform;
 
 /// <summary>
-/// OmenMon's GPU power levels. OmenMon is Windows-only and the kernel's hp-wmi driver has no equivalent, so on
-/// Linux the levels are only kept in the settings (which can be shared with Windows) and never applied.
+/// OmenMon's GPU power levels, the names the settings use (a settings file can be shared with Windows).
+/// On Linux they are applied by <see cref="OmenGpu"/>.
 /// </summary>
 public static class OmenMon
 {

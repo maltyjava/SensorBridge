@@ -95,9 +95,32 @@
                     </StackPanel>
                 </Border>
                 <Border Classes="card" IsVisible="{Binding Power.IsRunning}">
-                    <StackPanel>
+                    <StackPanel Spacing="8">
                         <TextBlock Text="Power mode" Classes="card" />
                         <ComboBox ItemsSource="{Binding Power.ProfileNames}" SelectedItem="{Binding SelectedProfile}" />
+                        <StackPanel Spacing="4" Margin="0,8,0,0" IsVisible="{Binding Power.HasGpuPower}">
+                            <TextBlock Text="GPU power" />
+                            <ComboBox ItemsSource="{Binding Power.GpuPowerLevels}" SelectedItem="{Binding SelectedGpuPower}" ToolTip.Tip="Choosing a level by hand turns off 'Follow power mode'" />
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding GpuFollowsMode}" />
+                                <TextBlock Text="Follow power mode" VerticalAlignment="Center" Classes="caption" />
+                            </DockPanel>
+                        </StackPanel>
+                        <StackPanel Spacing="4" Margin="0,8,0,0" IsVisible="{Binding Power.HasCpuLimit}">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding CpuLimitOn}" />
+                                <TextBlock Text="CPU power limit" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto">
+                                <TextBlock Classes="caption" Text="PL1 sustained (W)" />
+                                <TextBlock Grid.Column="2" Classes="caption" Text="PL2 boost (W)" />
+                                <NumericUpDown Grid.Row="1" Value="{Binding CpuPl1}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
+                                <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding CpuPl2}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
+                            </Grid>
+                            <TextBlock Classes="caption" Text="{Binding Power.CpuLimitsNow}" />
+                        </StackPanel>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Power.StatusMessage}"
+                                   IsVisible="{Binding Power.StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
                 </Border>
                 <Border Classes="card" IsVisible="{Binding Away.IsRunning}">

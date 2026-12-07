@@ -212,7 +212,7 @@ public class SystemFileTests
     [Fact]
     public void Access_rules_only_contain_the_given_ids()
     {
-        var script = HardwareAccess.Script(0x374A, 0xB101);
+        var script = HardwareAccess.Script(0x374A, 0xB101, gpu: false);
         Assert.Contains("ATTRS{idVendor}==\"374a\", ATTRS{idProduct}==\"b101\"", script);
         Assert.Contains("\nRULES\n", script);
     }
@@ -258,5 +258,108 @@ public class SystemFileTests
             Assert.True((double)cpu["cpu_power"] > 0);
         }
         finally { Directory.Delete(root, true); }
+    }
+}
+
+public class PowerLimitTests
+{
+    [Theory]
+    [InlineData("0 0 1 87", OmenMon.BasePower)]
+    [InlineData("1 0 1 87", OmenMon.ExtraPower)]
+    [InlineData("1 1 1 87\n", OmenMon.ExtraPowerWithBoost)]
+    [InlineData("0 1 1 87", null)]
+    public void The_helpers_answer_maps_to_a_level(string output, string? level) => Assert.Equal(level, OmenGpu.Parse(output)!.Level);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("1 1 1")]
+    [InlineData("usage: x")]
+    public void A_bad_answer_is_rejected(string output) => Assert.Null(OmenGpu.Parse(output));
+
+    [Fact]
+    public void Each_level_has_a_helper_argument_and_nothing_else_does()
+    {
+        Assert.Equal(["min", "med", "max"], OmenMon.GpuPowerLevels.Select(OmenGpu.Argument));
+        Assert.Null(OmenGpu.Argument("max; reboot"));
+    }
+
+    [Fact]
+    public void The_helper_accepts_only_the_levels_and_reads_back_what_it_set()
+    {
+        var helper = OmenGpu.Helper;
+        Assert.StartsWith("#!/bin/sh\n# sensorbridge-gpu-power ", helper);
+        Assert.Contains("    get) ;;\n    min) WANT=\"00 00\" ;;\n    med) WANT=\"01 00\" ;;\n    max) WANT=\"01 01\" ;;\n    *) ", helper);
+        Assert.Equal(2 * 128 - 8, helper.Split("PAD=")[1].Split('\n')[0].Length);
+    }
+
+    [Fact]
+    public void Grant_access_installs_the_gpu_helper_only_where_it_works()
+    {
+        Assert.DoesNotContain(OmenGpu.HelperPath, HardwareAccess.Script(0x374A, 0xB101, gpu: false));
+        var script = HardwareAccess.Script(0x374A, 0xB101, gpu: true);
+        Assert.Contains($"<<'HELPER'\n{OmenGpu.Helper.TrimEnd('\n')}\nHELPER\n", script);
+        Assert.Contains($"action.lookup(\"program\") == \"{OmenGpu.HelperPath}\" && subject.user == \"$USER_NAME\"", script);
+        Assert.Contains("constraint_0_power_limit_uw", script);
+    }
+
+    [Fact]
+    public void Gpu_power_follows_the_mode_or_stays_as_chosen()
+    {
+        var s = new AppSettings().PowerProfiles;
+        Assert.Equal(OmenMon.BasePower, PowerProfileFeature.WantedGpuPower(s, "power-saver"));
+        Assert.Equal(OmenMon.ExtraPower, PowerProfileFeature.WantedGpuPower(s, "balanced"));
+        Assert.Equal(OmenMon.ExtraPowerWithBoost, PowerProfileFeature.WantedGpuPower(s, "performance"));
+
+        s.GpuFollowsPowerMode = false;
+        s.ManualGpuPower = OmenMon.ExtraPower;
+        Assert.Equal(OmenMon.ExtraPower, PowerProfileFeature.WantedGpuPower(s, "power-saver"));
+        s.ManualGpuPower = "";
+        Assert.Null(PowerProfileFeature.WantedGpuPower(s, "performance"));
+    }
+
+    [Fact]
+    public void Settings_where_gpu_power_was_windows_only_get_the_levels()
+    {
+        var settings = JsonSerializer.Deserialize<AppSettings>("""
+            { "schemaVersion": 2, "powerProfiles": { "profiles": [
+              { "name": "Performance", "guid": "performance", "gpuPower": "" }, { "name": "Eco", "guid": "power-saver", "gpuPower": "Extra Power" } ] } }
+            """, Json.Options)!;
+        Assert.True(settings.Migrate());
+        Assert.Equal([OmenMon.ExtraPowerWithBoost, OmenMon.ExtraPower], settings.PowerProfiles.Profiles.Select(p => p.GpuPower));
+        Assert.True(settings.PowerProfiles.GpuFollowsPowerMode);
+        Assert.False(settings.PowerProfiles.CpuLimitEnabled);
+    }
+
+    [Fact]
+    public void Pl2_below_pl1_is_refused()
+    {
+        var settings = new AppSettings();
+        settings.PowerProfiles.CpuPl1Watts = 90;
+        settings.PowerProfiles.CpuPl2Watts = 80;
+        Assert.Contains(settings.Validate(), e => e.Contains("PL2"));
+    }
+
+    [Fact]
+    public void Cpu_limits_are_set_on_both_package_domains_in_microwatts()
+    {
+        var root = Directory.CreateTempSubdirectory("sb").FullName;
+        try
+        {
+            foreach (var d in new[] { "intel-rapl:0", "intel-rapl-mmio:0", "intel-rapl:0:0" })
+            {
+                Directory.CreateDirectory(Path.Combine(root, d));
+                File.WriteAllText(Path.Combine(root, d, "constraint_0_power_limit_uw"), "130000000\n");
+                if (!d.EndsWith(":0:0")) File.WriteAllText(Path.Combine(root, d, "constraint_1_power_limit_uw"), "130000000\n");
+            }
+            var domains = CpuPowerLimit.Domains(root);
+            Assert.Equal(["intel-rapl-mmio:0", "intel-rapl:0"], domains.Select(Path.GetFileName));
+            Assert.Equal(new CpuLimits(130, 130), CpuPowerLimit.Read(domains[0]));
+            Assert.True(CpuPowerLimit.CanWrite(root));
+
+            CpuPowerLimit.Write(domains[1], new CpuLimits(80, 95));
+            Assert.Equal("80000000", File.ReadAllText(Path.Combine(root, "intel-rapl:0", "constraint_0_power_limit_uw")));
+            Assert.Equal(new CpuLimits(80, 95), CpuPowerLimit.Read(domains[1]));
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 }

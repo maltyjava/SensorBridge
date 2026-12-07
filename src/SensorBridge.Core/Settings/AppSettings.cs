@@ -10,7 +10,7 @@ namespace SensorBridge.Core.Settings;
 /// </summary>
 public sealed class AppSettings
 {
-    private const int CurrentSchemaVersion = 2;
+    private const int CurrentSchemaVersion = 3;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
@@ -36,6 +36,12 @@ public sealed class AppSettings
         if (SchemaVersion < 2)
         {
             foreach (var profile in PowerProfiles.Profiles)
+                profile.GpuPower = PowerProfileSettings.DefaultGpuPower(profile.Name);
+        }
+        else if (SchemaVersion < 3)
+        {
+            // GPU power used to be Windows only, so a blank level meant nothing. Now it's applied, so fill in the defaults.
+            foreach (var profile in PowerProfiles.Profiles.Where(p => string.IsNullOrWhiteSpace(p.GpuPower)))
                 profile.GpuPower = PowerProfileSettings.DefaultGpuPower(profile.Name);
         }
         SchemaVersion = CurrentSchemaVersion;
@@ -71,6 +77,10 @@ public sealed class AppSettings
 
         foreach (var p in PowerProfiles.Profiles.Where(p => string.IsNullOrWhiteSpace(p.Name) || string.IsNullOrWhiteSpace(p.Guid)))
             yield return $"Power profiles: '{p.Name}' needs a name and a profile.";
+        if (!string.IsNullOrWhiteSpace(PowerProfiles.ManualGpuPower) && !Platform.OmenMon.IsLevel(PowerProfiles.ManualGpuPower))
+            yield return $"Power mode: GPU power '{PowerProfiles.ManualGpuPower}' isn't one of {string.Join(", ", Platform.OmenMon.GpuPowerLevels)}.";
+        if (PowerProfiles.CpuPl2Watts < PowerProfiles.CpuPl1Watts)
+            yield return "Power mode: the CPU boost limit (PL2) can't be lower than the sustained limit (PL1).";
         foreach (var p in PowerProfiles.Profiles.Where(p => !string.IsNullOrWhiteSpace(p.GpuPower) && !Platform.OmenMon.IsLevel(p.GpuPower)))
             yield return $"Power profiles: '{p.GpuPower}' is not a GPU power level (check '{p.Name}').";
     }
@@ -312,7 +322,7 @@ public sealed class IdleSettings : FeatureSettings
 
 public sealed class PowerProfileSettings : FeatureSettings
 {
-    [Setting("Power modes", Order = 1, Description = "power-profiles-daemon profiles: performance, balanced or power-saver. Windows power mode GUIDs are understood too. GPU power (OmenMon) is kept for Windows but not supported on Linux.")]
+    [Setting("Power modes", Order = 1, Description = "power-profiles-daemon profiles: performance, balanced or power-saver. Windows power mode GUIDs are understood too. GPU power (HP OMEN laptops) is set with each mode while 'GPU power follows the power mode' is on.")]
     public List<PowerProfileEntry> Profiles { get; set; } =
     [
         new() { Name = "Performance", Guid = "performance", GpuPower = DefaultGpuPower("Performance") },
@@ -322,6 +332,21 @@ public sealed class PowerProfileSettings : FeatureSettings
 
     [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60)]
     public int PollIntervalSeconds { get; set; } = 5;
+
+    [Setting("GPU power follows the power mode", Order = 3, Description = "HP OMEN laptops: each power mode sets its own GPU power. Off: the GPU power below is kept whatever the mode.")]
+    public bool GpuFollowsPowerMode { get; set; } = true;
+
+    [Setting("GPU power", Order = 4, Description = "Used while GPU power doesn't follow the power mode. Base Power is the lowest, Extra Power raises the GPU's power limit (custom TGP), Extra Power with Boost adds Dynamic Boost on top."), Choices(ChoiceSources.GpuPowerLevels)]
+    public string ManualGpuPower { get; set; } = Platform.OmenMon.ExtraPowerWithBoost;
+
+    [Setting("Limit CPU power", Order = 5, Description = "Intel CPUs: sets the package power limits below, and sets them again whenever the firmware changes them (HP laptops do on every power mode change). Turned off, the firmware's limits are put back.")]
+    public bool CpuLimitEnabled { get; set; }
+
+    [Setting("CPU sustained limit, PL1 (W)", Order = 6, Min = 5, Max = 300)]
+    public int CpuPl1Watts { get; set; } = 80;
+
+    [Setting("CPU boost limit, PL2 (W)", Order = 7, Min = 5, Max = 300)]
+    public int CpuPl2Watts { get; set; } = 80;
 
     /// <summary>Windows only; kept so a settings file can be shared.</summary>
     public string OmenMonPath { get; set; } = "";
@@ -339,7 +364,7 @@ public sealed class PowerProfileEntry
 {
     [Setting("Name")] public string Name { get; set; } = "";
     [Setting("Profile")] public string Guid { get; set; } = "";
-    [Setting("GPU power (Windows only)"), Choices(ChoiceSources.GpuPowerLevels)] public string GpuPower { get; set; } = "";
+    [Setting("GPU power"), Choices(ChoiceSources.GpuPowerLevels)] public string GpuPower { get; set; } = "";
 }
 
 public enum SleepMethod { Native, LegacyRundll32 }

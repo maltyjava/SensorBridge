@@ -51,6 +51,8 @@ public sealed partial class DashboardViewModel : ObservableObject
     private readonly SettingsStore _settings;
     private readonly Debouncer _volume = new(TimeSpan.FromMilliseconds(250));
     private readonly Debouncer _speed = new(TimeSpan.FromMilliseconds(400));
+    private readonly Debouncer _pl1 = new(TimeSpan.FromMilliseconds(800));
+    private readonly Debouncer _pl2 = new(TimeSpan.FromMilliseconds(800));
     private int _syncing;
 
     public DashboardViewModel(FeatureHost host, MqttConnection mqtt, HomeAssistantBridge bridge, SettingsStore settings, HardwareAccessViewModel access)
@@ -95,6 +97,11 @@ public sealed partial class DashboardViewModel : ObservableObject
         Watch(Audio, nameof(AudioFeature.Volume), () => Sync(() => Volume = Audio.Volume));
         Watch(Audio, nameof(AudioFeature.Muted), () => Sync(() => Muted = Audio.Muted));
         Watch(Power, nameof(PowerProfileFeature.CurrentProfile), () => Sync(() => SelectedProfile = Power.CurrentProfile));
+        Watch(Power, nameof(PowerProfileFeature.GpuPower), () => Sync(() => SelectedGpuPower = Power.GpuPower == "" ? null : Power.GpuPower));
+        Watch(Power, nameof(PowerProfileFeature.GpuFollowsMode), () => Sync(() => GpuFollowsMode = Power.GpuFollowsMode));
+        Watch(Power, nameof(PowerProfileFeature.CpuLimitOn), () => Sync(() => CpuLimitOn = Power.CpuLimitOn));
+        Watch(Power, nameof(PowerProfileFeature.CpuPl1), () => Sync(() => CpuPl1 = Power.CpuPl1));
+        Watch(Power, nameof(PowerProfileFeature.CpuPl2), () => Sync(() => CpuPl2 = Power.CpuPl2));
         Watch(Cooler, nameof(CoolerFeature.IsOn), () => Sync(() => CoolerOn = Cooler.IsOn));
         Watch(Cooler, nameof(CoolerFeature.Preset), () => Sync(() => CoolerPreset = Cooler.Preset));
         Watch(Cooler, nameof(CoolerFeature.Speed), () => Sync(() => { if (Cooler.Speed > 0) CoolerSpeed = Cooler.Speed; }));
@@ -133,6 +140,11 @@ public sealed partial class DashboardViewModel : ObservableObject
     [ObservableProperty] public partial double Volume { get; set; }
     [ObservableProperty] public partial bool Muted { get; set; }
     [ObservableProperty] public partial string? SelectedProfile { get; set; }
+    [ObservableProperty] public partial string? SelectedGpuPower { get; set; }
+    [ObservableProperty] public partial bool GpuFollowsMode { get; set; }
+    [ObservableProperty] public partial bool CpuLimitOn { get; set; }
+    [ObservableProperty] public partial decimal? CpuPl1 { get; set; }
+    [ObservableProperty] public partial decimal? CpuPl2 { get; set; }
     [ObservableProperty] public partial bool CoolerOn { get; set; }
     [ObservableProperty] public partial string? CoolerPreset { get; set; }
     [ObservableProperty] public partial double CoolerSpeed { get; set; } = 30;
@@ -164,6 +176,31 @@ public sealed partial class DashboardViewModel : ObservableObject
     partial void OnSelectedProfileChanged(string? value)
     {
         if (FromUser && value is not null && value != Power.CurrentProfile) Ui.Fire(() => Power.SelectAsync(value), "Power mode");
+    }
+
+    partial void OnSelectedGpuPowerChanged(string? value)
+    {
+        if (FromUser && value is not null && value != Power.GpuPower) Ui.Fire(() => Power.SetGpuPowerAsync(value), "GPU power");
+    }
+
+    partial void OnGpuFollowsModeChanged(bool value)
+    {
+        if (FromUser && value != Power.GpuFollowsMode) Ui.Fire(() => Power.SetGpuFollowsModeAsync(value), "GPU power follows the power mode");
+    }
+
+    partial void OnCpuLimitOnChanged(bool value)
+    {
+        if (FromUser && value != Power.CpuLimitOn) Ui.Fire(() => Power.SetCpuLimitAsync(value), "CPU power limit");
+    }
+
+    partial void OnCpuPl1Changed(decimal? value)
+    {
+        if (FromUser && value is { } v && (int)v != Power.CpuPl1) _pl1.Run(() => Power.SetCpuWattsAsync((int)v, null), "CPU PL1");
+    }
+
+    partial void OnCpuPl2Changed(decimal? value)
+    {
+        if (FromUser && value is { } v && (int)v != Power.CpuPl2) _pl2.Run(() => Power.SetCpuWattsAsync(null, (int)v), "CPU PL2");
     }
 
     partial void OnCoolerOnChanged(bool value)

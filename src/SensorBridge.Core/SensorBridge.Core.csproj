@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="SensorBridge.Tests" />
+    <EmbeddedResource Include="Platform/sensorbridge-gpu-power.sh" LogicalName="sensorbridge-gpu-power.sh" />
   </ItemGroup>
 
   <ItemGroup>

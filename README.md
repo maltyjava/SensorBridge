@@ -9,13 +9,14 @@ Linux PC sensors and controls for Home Assistant over MQTT, in one app with a tr
 | Audio, media level | `pactl`, and `pw-record` (PipeWire) or `parec` (PulseAudio) |
 | Now playing | MPRIS |
 | Idle detection | Wayland `ext-idle-notify`, Mutter (GNOME) or `xprintidle` (X11) |
-| Power mode | power-profiles-daemon |
+| Power mode | power-profiles-daemon; GPU power through HP's firmware (acpi_call); CPU PL1/PL2 through powercap |
 | PC power, sleep and resume | systemd-logind |
 | Game streaming | Sunshine's UDP video port (47998), and/or process names |
 | Laptop cooler, away mode, router SQM | As on Windows |
 
 Differences from Windows:
-- **GPU power (OmenMon)** isn't available. The setting is kept in the file but never applied.
+- **GPU power** (HP OMEN laptops) uses the same firmware call as OmenMon: Base Power, Extra Power (custom TGP) or Extra Power with Boost (adds Dynamic Boost; needs `nvidia-powerd` running). It follows the power mode, or stays at a level you choose when 'Follow power mode' is off. It needs the `acpi_call` kernel module (Arch: `acpi_call-dkms`).
+- **CPU power limit** (Intel) sets PL1 and PL2 on both RAPL copies (MSR and MMIO) and sets them again when the firmware changes them. Turned off, the earlier limits are put back.
 - **Hibernate** needs a swap partition or file; zram alone isn't enough.
 - **Secrets** are encrypted with a key in `secret.key` beside `settings.json`, readable only by you. That protects a copied settings file, not a copied folder (Windows uses DPAPI).
 - **Audio devices** have different names, and sensors published from the Sensors page have different IDs, so pick those again.
@@ -27,7 +28,7 @@ Differences from Windows:
 Needs `busctl`, `lsblk` (systemd, util-linux), `gdbus` (glib2), `pactl`/`parec` (libpulse), `pw-record` (PipeWire), and optionally `notify-send`.
 
 1. Download the AppImage from a `linux-v…` [release](../../releases), make it executable and run it.
-2. If SensorBridge says it needs access to hardware, click **Grant access**. It asks for the administrator password once and installs `/etc/udev/rules.d/70-sensorbridge.rules`, which lets your user read CPU power and use the cooler. SensorBridge itself never runs as root.
+2. If SensorBridge says it needs access to hardware, click **Grant access**. It asks for the administrator password once and installs `/etc/udev/rules.d/70-sensorbridge.rules`, which lets your user read CPU power, set the CPU power limit and use the cooler. On HP laptops it also installs `/usr/local/libexec/sensorbridge-gpu-power` (a helper that accepts only the three GPU power levels), a polkit rule `/etc/polkit-1/rules.d/49-sensorbridge.rules` that lets your user run it without a password, and `/etc/modules-load.d/sensorbridge.conf` to load acpi_call at boot. SensorBridge itself never runs as root. Delete those files to undo.
 3. **Settings → General → Start at sign-in** installs a systemd user service.
 
 To reuse Windows settings, copy `%AppData%\SensorBridge\settings.json` to `~/.config/SensorBridge/` and enter the MQTT password and GitHub token again.
