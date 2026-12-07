@@ -45,10 +45,27 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
             Log.LogWarning("Unknown power mode {Name}", name);
             return;
         }
-        if (await PowerProfiles.SetAsync(PowerProfiles.Resolve(profile.Guid)) is { } error)
+        var wanted = PowerProfiles.Resolve(profile.Guid);
+        if (await PowerProfiles.SetAsync(wanted) is { } error)
             Log.LogError("Power mode {Name} was refused: {Error}", name, error);
+        else if (await SettledAsync(wanted) is { } other)
+        {
+            // Some laptops (HP's firmware driver) bounce from performance to balanced when power saver is set,
+            // and the daemon follows. From balanced it sticks, so setting it once more is enough.
+            Log.LogInformation("Power mode went to {Other} instead of {Wanted}; setting it again", other, wanted);
+            await PowerProfiles.SetAsync(wanted);
+            if (await SettledAsync(wanted) is { } still) Log.LogWarning("Power mode {Name} didn't stick: it is {Other}", name, still);
+        }
         await RefreshAsync(immediate: true);
     });
+
+    /// <summary>Null if <paramref name="wanted"/> is still active a moment after setting it, else what is active instead.</summary>
+    private static async Task<string?> SettledAsync(string wanted)
+    {
+        await Task.Delay(500);
+        var now = await PowerProfiles.GetAsync();
+        return now is null || now == wanted ? null : now;
+    }
 
     protected override IEnumerable<Entity> BuildEntities()
     {
