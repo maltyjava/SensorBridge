@@ -43,6 +43,7 @@ public static class Program
         }
 
         Options = StartupOptions.Parse(args);
+        if (DesktopInstall.Run(Options)) return 0;
         AppPaths.Initialize(Options.DataDirectory);
 
         // A restart waits for the previous copy to exit; a normal second launch just brings the running copy forward.

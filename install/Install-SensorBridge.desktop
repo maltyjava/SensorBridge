@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install SensorBridge
+Comment=Downloads the newest SensorBridge for Linux and installs it
+Icon=system-software-install
+Terminal=true
+Exec=sh -c "curl -fsSL https://raw.githubusercontent.com/maltyjava/SensorBridge/linux/install/install.sh | sh"

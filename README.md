@@ -27,7 +27,11 @@ Differences from Windows:
 
 Needs `busctl`, `lsblk` (systemd, util-linux), `gdbus` (glib2), `pactl`/`parec` (libpulse), `pw-record` (PipeWire), and optionally `notify-send`.
 
-1. Download the AppImage from a `linux-v…` [release](../../releases), make it executable and run it.
+1. Download **Install-SensorBridge.desktop** from the newest `linux-v…` [release](../../releases) and open it (if your file manager asks, choose to trust or run it). It downloads the newest AppImage, which copies itself to `~/.local/bin/SensorBridge.AppImage`, adds SensorBridge to your app menu, turns on **Start at sign-in** and opens. The same from a terminal:
+   ```
+   curl -fsSL https://raw.githubusercontent.com/maltyjava/SensorBridge/linux/install/install.sh | sh
+   ```
+   Or download the AppImage itself, make it executable and run it: it installs itself the same way. Updates replace `~/.local/bin/SensorBridge.AppImage` in place.
 2. If SensorBridge says it needs access to hardware, click **Grant access**. It asks for the administrator password once and installs `/etc/udev/rules.d/70-sensorbridge.rules`, which lets your user read CPU power, set the CPU power limit and use the cooler. On HP laptops it also installs `/usr/local/libexec/sensorbridge-gpu-power` (a helper that accepts only the three GPU power levels), a polkit rule `/etc/polkit-1/rules.d/49-sensorbridge.rules` that lets your user run it without a password, and `/etc/modules-load.d/sensorbridge.conf` to load acpi_call at boot. SensorBridge itself never runs as root. Delete those files to undo.
 3. **Settings → General → Start at sign-in** installs a systemd user service.
 

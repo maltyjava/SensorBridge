@@ -45,5 +45,8 @@ jobs:
           vpk upload github --repoUrl "$REPO_URL" --token "$GH_TOKEN" --outputDir releases
           --publish --releaseName "SensorBridge $VERSION (Linux)" --tag "$TAG"
 
+      - name: Attach the installer
+        run: gh release upload "$TAG" install/Install-SensorBridge.desktop --clobber
+
       - name: Keep the Windows release marked as latest
         run: gh release edit "$TAG" --latest=false
