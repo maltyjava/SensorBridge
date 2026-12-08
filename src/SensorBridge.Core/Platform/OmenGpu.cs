@@ -83,7 +83,7 @@ public static class OmenGpu
         return (null, result.Code switch
         {
             126 or 127 => "GPU power isn't allowed for this user: use Grant access on the dashboard.",
-            3 => "GPU power needs the acpi_call kernel module (Arch: acpi_call-dkms).",
+            3 => "GPU power needs the acpi_call kernel module (Arch: acpi_call, or acpi_call-dkms for other kernels).",
             _ => $"GPU power couldn't be set: {result.Message}",
         });
     }

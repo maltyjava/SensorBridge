@@ -26,7 +26,9 @@ fi
 chmod +x "$dir/SensorBridge.AppImage"
 
 echo "Installing..."
-setsid -f "$dir/SensorBridge.AppImage" >/dev/null 2>&1
-sleep 3
+# Its own unit: this terminal's unit, and everything left in it, ends when the window closes.
+systemd-run --user --collect --quiet "$dir/SensorBridge.AppImage" 2>/dev/null \
+    || setsid -f "$dir/SensorBridge.AppImage" >/dev/null 2>&1
+sleep 8
 echo "Done. SensorBridge is in your app menu and starts when you sign in."
 sleep 2

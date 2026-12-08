@@ -22,10 +22,11 @@ public sealed class AutostartService
 
     private static bool PointsElsewhere => !File.Exists(UnitFile) || !File.ReadAllText(UnitFile).Contains(ExecStart(Executable));
 
-    public bool Enable()
+    /// <param name="exe">What the service starts: this copy unless the installer names the installed one.</param>
+    public bool Enable(string? exe = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(UnitFile)!);
-        File.WriteAllText(UnitFile, UnitText(Executable));
+        File.WriteAllText(UnitFile, UnitText(exe ?? Executable));
         return Shell.Run("systemctl", "--user", "daemon-reload").Ok && Shell.Run("systemctl", "--user", "enable", Unit).Ok;
     }
 

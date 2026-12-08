@@ -4,8 +4,7 @@ namespace SensorBridge.App.Services;
 
 /// <summary>
 /// Makes the downloaded AppImage a proper install: the first time it runs from anywhere else (e.g. Downloads) it
-/// copies itself to ~/.local/bin, adds the app menu entry and icon, and starts the copy with "Start at sign-in"
-/// turned on. Velopack then updates that copy in place. Every start keeps the menu entry pointing at it.
+/// copies itself to ~/.local/bin, adds the app menu entry and icon, turns on "Start at sign-in" for the copy and starts it. Velopack then updates that copy in place. Every start keeps the menu entry pointing at it.
 /// </summary>
 internal static class DesktopInstall
 {
@@ -26,15 +25,9 @@ internal static class DesktopInstall
             if (Path.GetFullPath(image) != Target)
             {
                 Install(image);
-                // The installed copy turns on "Start at sign-in" (pointing at itself) and opens the window.
-                var start = new ProcessStartInfo(Target, [StartupOptions.EnableAutostartFlag, StartupOptions.HandOffFlag]) { UseShellExecute = false };
-                // Nothing may point into this copy's mount, which goes away when it exits.
-                var mount = Environment.GetEnvironmentVariable("APPDIR");
-                foreach (var name in start.Environment.Keys.ToList())
-                    if (name is "APPIMAGE" or "APPDIR" or "ARGV0" or "OWD"
-                        || (!string.IsNullOrEmpty(mount) && start.Environment[name]?.Contains(mount) == true))
-                        start.Environment.Remove(name);
-                Process.Start(start);
+                // Done here, not by the copy started below: that one can be killed before it gets that far.
+                new AutostartService().Enable(Target);
+                StartInstalled();
                 return true;
             }
             WriteMenuEntry();
@@ -44,6 +37,29 @@ internal static class DesktopInstall
             Console.Error.WriteLine($"SensorBridge couldn't install itself to {Target}: {ex.Message}");
         }
         return false;
+    }
+
+    /// <summary>
+    /// Starts the installed copy as its own transient systemd unit, so it outlives whatever started this one: the
+    /// installer's terminal is a unit that systemd ends, with everything still in it, when the window closes.
+    /// systemd-run also starts it with the session's environment rather than this copy's AppImage variables.
+    /// </summary>
+    private static void StartInstalled()
+    {
+        try
+        {
+            using var run = Process.Start(new ProcessStartInfo("systemd-run", ["--user", "--collect", "--quiet", Target, StartupOptions.HandOffFlag]) { UseShellExecute = false });
+            if (run is not null && run.WaitForExit(10_000) && run.ExitCode == 0) return;
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+        var start = new ProcessStartInfo(Target, [StartupOptions.HandOffFlag]) { UseShellExecute = false };
+        // Nothing may point into this copy's mount, which goes away when it exits.
+        var mount = Environment.GetEnvironmentVariable("APPDIR");
+        foreach (var name in start.Environment.Keys.ToList())
+            if (name is "APPIMAGE" or "APPDIR" or "ARGV0" or "OWD"
+                || (!string.IsNullOrEmpty(mount) && start.Environment[name]?.Contains(mount) == true))
+                start.Environment.Remove(name);
+        Process.Start(start);
     }
 
     private static void Install(string image)

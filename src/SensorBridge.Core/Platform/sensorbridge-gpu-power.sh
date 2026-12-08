@@ -17,7 +17,7 @@ case "${1:-}" in
 esac
 
 [ -e "$CALL" ] || modprobe acpi_call 2>/dev/null || true
-[ -e "$CALL" ] || { echo "The acpi_call module isn't installed (Arch: acpi_call-dkms)." >&2; exit 3; }
+[ -e "$CALL" ] || { echo "The acpi_call module isn't installed (Arch: acpi_call, or acpi_call-dkms for other kernels)." >&2; exit 3; }
 exec 9>/run/sensorbridge-gpu-power.lock
 flock 9
 
