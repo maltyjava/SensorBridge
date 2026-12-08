@@ -300,6 +300,17 @@ public class PowerLimitTests
         Assert.Contains($"<<'HELPER'\n{OmenGpu.Helper.TrimEnd('\n')}\nHELPER\n", script);
         Assert.Contains($"action.lookup(\"program\") == \"{OmenGpu.HelperPath}\" && subject.user == \"$USER_NAME\"", script);
         Assert.Contains("constraint_0_power_limit_uw", script);
+        Assert.Contains("acpi_call-dkms ${KERNEL_PKG:+\"$KERNEL_PKG-headers\"}", script);
+    }
+
+    [Fact]
+    public void Grant_access_script_is_valid_shell()
+    {
+        foreach (var gpu in new[] { false, true })
+        {
+            var check = Shell.Run("sh", "-n", "-c", HardwareAccess.Script(0x374A, 0xB101, gpu));
+            Assert.True(check.Ok, check.Message);
+        }
     }
 
     [Fact]

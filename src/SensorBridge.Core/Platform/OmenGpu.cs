@@ -52,6 +52,12 @@ public static class OmenGpu
         }
     }
 
+    /// <summary>acpi_call is loaded, or installed for the running kernel so the helper can load it.</summary>
+    public static bool IsModuleAvailable => File.Exists("/proc/acpi/call") || Shell.Run("modinfo", "-n", "acpi_call").Ok;
+
+    /// <summary>GPU power works only once the helper, its polkit rule and acpi_call are all in place.</summary>
+    public static bool NeedsAccess => IsSupported() && (!IsHelperInstalled || !IsModuleAvailable);
+
     internal static string? Argument(string level) => level switch
     {
         OmenMon.BasePower => "min",
@@ -83,7 +89,7 @@ public static class OmenGpu
         return (null, result.Code switch
         {
             126 or 127 => "GPU power isn't allowed for this user: use Grant access on the dashboard.",
-            3 => "GPU power needs the acpi_call kernel module (Arch: acpi_call, or acpi_call-dkms for other kernels).",
+            3 => "GPU power needs the acpi_call kernel module: use Grant access on the dashboard to install it.",
             _ => $"GPU power couldn't be set: {result.Message}",
         });
     }

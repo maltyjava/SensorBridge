@@ -47,7 +47,7 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
             s.Hardware.Enabled && s.Hardware.Cpu && !HardwareAccess.CanReadCpuPower,
             s.Cooler.Enabled && !HardwareAccess.CanUseCooler(vendor, product),
             s.PowerProfiles.Enabled && s.PowerProfiles.CpuLimitEnabled && !CpuPowerLimit.CanWrite(),
-            s.PowerProfiles.Enabled && OmenGpu.IsSupported() && !OmenGpu.IsHelperInstalled));
+            s.PowerProfiles.Enabled && OmenGpu.NeedsAccess));
         Ui.Post(() =>
         {
             NeedsCpuPower = power;
@@ -69,7 +69,7 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
         if (!ShowBanner || PromptDismissed) return;
         var answer = await Ui.AskAsync(Title,
             Message + "\n\nGrant your user access now? You'll be asked for the administrator password once. This installs /etc/udev/rules.d/70-sensorbridge.rules"
-                + (OmenGpu.IsSupported() ? $", and for GPU power {OmenGpu.HelperPath} with a polkit rule that lets you run it." : "."),
+                + (OmenGpu.IsSupported() ? $", and for GPU power {OmenGpu.HelperPath} with a polkit rule that lets you run it, plus the acpi_call kernel module if it's missing (this can take a minute)." : "."),
             grant, never, "Not now");
         if (answer == grant) await GrantAsync();
         else if (answer == never) state.Update(s => s.HardwareAccessPromptDismissed = true);

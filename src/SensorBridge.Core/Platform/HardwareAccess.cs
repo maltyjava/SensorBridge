@@ -57,7 +57,7 @@ public static class HardwareAccess
     /// <summary>
     /// Only numbers are inserted: the IDs, and the user ID (from pkexec, not from us). With <paramref name="gpu"/>,
     /// also installs the GPU power helper (see <see cref="OmenGpu"/>), the polkit rule that lets this user run it,
-    /// and loads acpi_call at boot.
+    /// installs acpi_call if it's missing (Arch and Debian families), and loads it at boot.
     /// </summary>
     internal static string Script(int vendorId, int productId, bool gpu) => $$"""
         set -e
@@ -90,6 +90,18 @@ public static class HardwareAccess
         });
         POLKIT
         chmod 0644 {{OmenGpu.PolkitRule}}
+        # acpi_call as DKMS, built for the running kernel (distro packages of the built module only suit stock kernels).
+        if ! modinfo acpi_call >/dev/null 2>&1; then
+            KERNEL_RELEASE=$(uname -r)
+            if command -v pacman >/dev/null 2>&1; then
+                KERNEL_PKG=$(pacman -Qqo "/usr/lib/modules/$KERNEL_RELEASE/vmlinuz" 2>/dev/null || true)
+                pacman -S --needed --noconfirm acpi_call-dkms ${KERNEL_PKG:+"$KERNEL_PKG-headers"} \
+                    || pacman -S --needed --noconfirm acpi_call-dkms || true
+            elif command -v apt-get >/dev/null 2>&1; then
+                DEBIAN_FRONTEND=noninteractive apt-get install -y acpi-call-dkms "linux-headers-$KERNEL_RELEASE" \
+                    || DEBIAN_FRONTEND=noninteractive apt-get install -y acpi-call-dkms || true
+            fi
+        fi
         if modinfo acpi_call >/dev/null 2>&1; then
             echo acpi_call > {{OmenGpu.ModulesLoad}}
             modprobe acpi_call || true
