@@ -16,6 +16,7 @@ internal sealed class CoreSource : ISensorSource
     private readonly IReadOnlyList<(IntPtr Device, string Name)> _nvidia;
     private readonly Dictionary<string, (double Value, long At)> _counters = [];
     private readonly Dictionary<string, (long Idle, long Total)> _cpuTimes = [];
+    private readonly Dictionary<string, DrmClients> _drmClients = [];
     private readonly string _cpuName;
     private readonly string _cpuId;
 
@@ -136,8 +137,14 @@ internal sealed class CoreSource : ISensorSource
     {
         void Gpu(string name, string type, double? value) => Add(r, $"/gpu-intel/{index}", "Intel Graphics", "GpuIntel", name, type, value);
 
-        // The GPU is busy whenever it isn't in its RC6 sleep state.
-        if (Sys.Number(Path.Combine(card, "gt/gt0/rc6_residency_ms")) is { } rc6 && Rate(card + "/rc6", rc6, 0) is { } msPerSecond)
+        // Load is the work programs gave the GPU. Its RC6 sleep counter only says how long it was awake, which is far
+        // higher when many programs each wake it briefly, so that's only used when the work can't be read.
+        if (PciSlot(card) is { } slot)
+        {
+            if (!_drmClients.TryGetValue(slot, out var clients)) _drmClients[slot] = clients = new DrmClients(_root);
+            if (clients.BusyPercent(slot) is { } busy) Gpu("GPU Core", "Load", busy);
+        }
+        else if (Sys.Number(Path.Combine(card, "gt/gt0/rc6_residency_ms")) is { } rc6 && Rate(card + "/rc6", rc6, 0) is { } msPerSecond)
             Gpu("GPU Core", "Load", Math.Clamp(100 - msPerSecond / 10, 0, 100));
         if (Sys.Number(Path.Combine(card, "gt_act_freq_mhz")) is { } mhz) Gpu("GPU Core", "Clock", mhz);
         foreach (var hwmon in Sys.Dirs(Path.Combine(card, "device/hwmon")))
@@ -145,6 +152,14 @@ internal sealed class CoreSource : ISensorSource
             foreach (var (_, value) in Temps(hwmon)) Gpu("GPU Core", "Temperature", value);
             if (Sys.Number(Path.Combine(hwmon, "energy1_input")) is { } uj && Rate(hwmon, uj, 0) is { } watts) Gpu("GPU Power", "Power", watts / 1e6);
         }
+    }
+
+    /// <summary>The GPU's PCI address (e.g. 0000:00:02.0), which its clients report as drm-pdev.</summary>
+    private string? PciSlot(string card)
+    {
+        if (_root != "/") return null;
+        try { return new DirectoryInfo(Path.Combine(card, "device")).LinkTarget is { } target ? Path.GetFileName(target) : null; }
+        catch (IOException) { return null; }
     }
 
     private void ReadAmd(List<SensorReading> r, string card, string index)

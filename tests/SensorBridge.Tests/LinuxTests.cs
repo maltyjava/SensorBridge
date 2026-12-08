@@ -363,3 +363,51 @@ public class PowerLimitTests
         finally { Directory.Delete(root, recursive: true); }
     }
 }
+
+public class DrmClientTests
+{
+    private const string I915 = """
+        pos:	0
+        flags:	02100002
+        drm-driver:	i915
+        drm-client-id:	46
+        drm-pdev:	0000:00:02.0
+        drm-total-system0:	59032 KiB
+        drm-engine-render:	3000000000 ns
+        drm-engine-copy:	0 ns
+        drm-engine-video:	500000000 ns
+        drm-engine-capacity-video:	2
+        """;
+
+    [Fact]
+    public void An_i915_client_gives_busy_time_per_engine()
+    {
+        var counters = DrmClients.Parse(I915.Replace("        ", ""), "0000:00:02.0").ToDictionary(x => x.Key, x => x.Counter);
+        Assert.Equal(new DrmClients.Counter(3_000_000_000, 0), counters["46|render"]);
+        Assert.Equal(3, counters.Count);
+        Assert.Empty(DrmClients.Parse(I915, "0000:01:00.0"));
+    }
+
+    [Fact]
+    public void Load_is_the_busiest_engine_summed_over_clients()
+    {
+        var before = new Dictionary<string, DrmClients.Counter> { ["1|render"] = new(0, 0), ["2|render"] = new(1_000_000_000, 0), ["2|video"] = new(0, 0) };
+        var after = new Dictionary<string, DrmClients.Counter>
+        {
+            ["1|render"] = new(200_000_000, 0),   // 10% of 2 s
+            ["2|render"] = new(1_400_000_000, 0), // 20%
+            ["2|video"] = new(100_000_000, 0),    // 5%
+            ["3|render"] = new(900_000_000, 0),   // new client: no earlier reading, not counted
+        };
+        Assert.Equal(30, DrmClients.Load(before, after, 2), 6);
+    }
+
+    [Fact]
+    public void Xe_clients_count_cycles_out_of_total_cycles()
+    {
+        const string xe = "drm-client-id:\t7\ndrm-pdev:\t0000:00:02.0\ndrm-cycles-rcs:\t1000\ndrm-total-cycles-rcs:\t5000\n";
+        var before = DrmClients.Parse(xe, "0000:00:02.0").ToDictionary(x => x.Key, x => x.Counter);
+        var after = DrmClients.Parse(xe.Replace("\t1000", "\t1250").Replace("\t5000", "\t6000"), "0000:00:02.0").ToDictionary(x => x.Key, x => x.Counter);
+        Assert.Equal(25, DrmClients.Load(before, after, 2), 6);
+    }
+}
