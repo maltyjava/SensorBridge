@@ -132,6 +132,7 @@ public sealed partial class DashboardViewModel : ObservableObject
         Tiles =
         [
             Tile("CPU temperature", "CPU", "°C", SensorColors.Temperature, s => s.CpuValue("package_temp") ?? s.CpuValue("core_temp_max")),
+            Tile("CPU core max", "CPU", "°C", SensorColors.Temperature, s => s.CpuValue("core_temp_max")),
             Tile("CPU load", "CPU", "%", SensorColors.Load, s => s.CpuValue("cpu_load")),
             Tile("CPU power", "CPU", "W", SensorColors.Power, s => s.CpuValue("cpu_power")),
             Tile("GPU temperature", "GPU", "°C", SensorColors.Temperature, s => s.GpuValue("gpu_temp")),
