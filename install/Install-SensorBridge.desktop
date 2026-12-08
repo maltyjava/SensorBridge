@@ -4,4 +4,4 @@ Name=Install SensorBridge
 Comment=Downloads the newest SensorBridge for Linux and installs it
 Icon=system-software-install
 Terminal=true
-Exec=sh -c "curl -fsSL https://raw.githubusercontent.com/maltyjava/SensorBridge/linux/install/install.sh | sh"
+Exec=sh -c "{ gh api -H 'Accept: application/vnd.github.raw' 'repos/maltyjava/SensorBridge/contents/install/install.sh?ref=linux' 2>/dev/null || curl -fsSL https://raw.githubusercontent.com/maltyjava/SensorBridge/linux/install/install.sh; } | sh"

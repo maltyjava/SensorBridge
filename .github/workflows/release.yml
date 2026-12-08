@@ -49,4 +49,7 @@ jobs:
         run: gh release upload "$TAG" install/Install-SensorBridge.desktop --clobber
 
       - name: Keep the Windows release marked as latest
-        run: gh release edit "$TAG" --latest=false
+        # Unmarking this one isn't enough: mark the newest Windows release instead.
+        run: |
+          windows=$(gh release list --limit 50 --json tagName -q '.[].tagName' | grep '^v' | head -n 1)
+          if [ -n "$windows" ]; then gh release edit "$windows" --latest; fi
