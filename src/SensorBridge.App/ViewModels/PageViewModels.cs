@@ -7,6 +7,7 @@ using Serilog.Events;
 using SensorBridge.App.Services;
 using SensorBridge.Core;
 using SensorBridge.Core.Features;
+using SensorBridge.Core.Hardware;
 using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
 
@@ -122,9 +123,44 @@ public sealed partial class SensorRow(string id, string hardware, string name, s
     public string Hardware { get; } = hardware;
     public string Name { get; } = name;
     public string Type { get; } = type;
+    public string Unit { get; } = SensorUnits.UnitFor(type);
+    public Avalonia.Media.IBrush Accent { get; } = SensorColors.ForUnit(SensorUnits.UnitFor(type));
+    public double FixedMax => Unit == "%" ? 100 : double.NaN;
+    /// <summary>Kept for 15 minutes: every sensor has one, so this stays small.</summary>
+    public SensorHistory History { get; } = new(TimeSpan.FromMinutes(15));
 
     [ObservableProperty] public partial string Value { get; set; } = "—";
+    [ObservableProperty] public partial string Min { get; private set; } = "";
+    [ObservableProperty] public partial string Average { get; private set; } = "";
+    [ObservableProperty] public partial string Max { get; private set; } = "";
+    [ObservableProperty] public partial int Revision { get; private set; }
+    [ObservableProperty] public partial bool IsExpanded { get; set; }
     [ObservableProperty] public partial bool IsPublished { get; set; } = published;
+
+    public void Add(SensorReading reading)
+    {
+        History.Add(DateTime.Now, reading.Value);
+        Value = reading.DisplayValue;
+        ShowStats();
+    }
+
+    public void ResetStats()
+    {
+        History.ResetStats();
+        ShowStats();
+    }
+
+    private void ShowStats()
+    {
+        Min = Text(History.Min);
+        Average = Text(History.Average);
+        Max = Text(History.Max);
+        Revision = History.Revision;
+    }
+
+    private string Text(double? v) => v is { } x ? $"{(Math.Abs(x) >= 100 ? x.ToString("0") : x.ToString("0.##"))} {Unit}".TrimEnd() : "—";
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand] private void ToggleExpanded() => IsExpanded = !IsExpanded;
 
     public void SyncPublished(bool value)
     {
@@ -145,13 +181,16 @@ public sealed partial class SensorsViewModel : ObservableObject, IPageViewModel
     private readonly HardwareFeature _hardware;
     private readonly SettingsStore _settings;
     private readonly Dictionary<string, SensorRow> _byId = [];
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
-
+    private DateTime _lastSnapshot;
     public SensorsViewModel(HardwareFeature hardware, SettingsStore settings)
     {
         _hardware = hardware;
         _settings = settings;
-        _timer.Tick += (_, _) => Refresh();
+        // Always tracked (not just while the page is open), so min, max and the graphs cover the whole time.
+        hardware.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(HardwareFeature.Snapshot)) Ui.Post(Refresh);
+        };
     }
 
     /// <summary>The rows that match the filters, sorted by device.</summary>
@@ -172,13 +211,15 @@ public sealed partial class SensorsViewModel : ObservableObject, IPageViewModel
             || r.Type.Contains(Filter, StringComparison.OrdinalIgnoreCase)))
         .OrderBy(r => r.Hardware, StringComparer.OrdinalIgnoreCase).ToList(); // stable: keeps the sensors' own order
 
-    public void OnNavigatedTo()
-    {
-        Refresh();
-        _timer.Start();
-    }
+    public void OnNavigatedTo() => Refresh();
 
-    public void OnNavigatedFrom() => _timer.Stop();
+    public void OnNavigatedFrom() { }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void ResetStats()
+    {
+        foreach (var row in _byId.Values) row.ResetStats();
+    }
 
     private void Refresh()
     {
@@ -193,9 +234,10 @@ public sealed partial class SensorsViewModel : ObservableObject, IPageViewModel
                 _byId[s.Id] = row;
                 added = true;
             }
-            row.Value = s.DisplayValue;
+            if (snapshot.Timestamp != _lastSnapshot) row.Add(s);
             row.SyncPublished(published.Contains(s.Id));
         }
+        _lastSnapshot = snapshot.Timestamp;
         if (added) ApplyFilter();
 
         Status = !_hardware.IsRunning

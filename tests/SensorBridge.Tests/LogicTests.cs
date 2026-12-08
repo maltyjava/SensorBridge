@@ -700,3 +700,43 @@ public class AwaySinkTests
     public void Falls_back_to_the_away_mode_setting_when_the_display_has_none() =>
         Assert.Equal("Fallback", SensorBridge.Core.Features.AwayModeFeature.AwaySink(Settings("")));
 }
+
+public class SensorHistoryTests
+{
+    private static readonly DateTime T0 = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Min_max_and_average_ignore_missing_readings()
+    {
+        var h = new SensorHistory(TimeSpan.FromMinutes(5));
+        h.Add(T0, 40);
+        h.Add(T0.AddSeconds(2), null);
+        h.Add(T0.AddSeconds(4), 80);
+        h.Add(T0.AddSeconds(6), 60);
+        Assert.Equal((40.0, 80.0, 60.0, 60.0), (h.Min!.Value, h.Max!.Value, h.Average!.Value, h.Latest!.Value));
+    }
+
+    [Fact]
+    public void Old_samples_leave_the_graph_but_not_the_stats()
+    {
+        var h = new SensorHistory(TimeSpan.FromSeconds(10));
+        for (var i = 0; i < 1000; i++) h.Add(T0.AddSeconds(i), i);
+        var kept = h.Since(DateTime.MinValue);
+        Assert.Equal(989, kept[0].Value);
+        Assert.Equal(11, kept.Count);
+        Assert.Equal(0, h.Min);
+        Assert.Equal(3, h.Since(T0.AddSeconds(997)).Count);
+    }
+
+    [Fact]
+    public void Reset_starts_the_stats_again()
+    {
+        var h = new SensorHistory(TimeSpan.FromMinutes(1));
+        h.Add(T0, 90);
+        h.ResetStats();
+        Assert.Null(h.Max);
+        h.Add(T0.AddSeconds(1), 50);
+        Assert.Equal((50.0, 50.0), (h.Min!.Value, h.Max!.Value));
+        Assert.Equal(2, h.Since(DateTime.MinValue).Count);
+    }
+}

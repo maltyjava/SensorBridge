@@ -26,6 +26,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IPageViewModel
     private readonly SettingsStore _store;
     private readonly ChoiceProvider _choices;
     private AppSettings _draft;
+    /// <summary>Saves a moment after the last change, so typing doesn't save (and reconnect MQTT) on every key.</summary>
+    private readonly Avalonia.Threading.DispatcherTimer _autosave = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool _saving;
 
     public SettingsViewModel(SettingsStore store, MqttConnection mqtt, HomeAssistantBridge bridge, DisplayService displays, AudioService audio, AutostartService autostart, UpdateService updates)
     {
@@ -51,9 +54,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IPageViewModel
         ];
         Tools = new SettingsTools(this, mqtt, bridge, displays, audio, autostart, updates);
         SelectedSection = Sections[0];
+        _autosave.Tick += (_, _) => SaveNow();
+        // Changes from elsewhere (the dashboard, Home Assistant) show up here, unless there are edits not saved yet.
         store.Changed += (_, _) => Ui.Post(() =>
         {
-            if (!IsDirty) Reload();
+            if (!_saving && !IsDirty) Reload();
         });
     }
 
@@ -88,42 +93,47 @@ public sealed partial class SettingsViewModel : ObservableObject, IPageViewModel
     /// <summary>The section key the tools panel switches on.</summary>
     public string CurrentTools => SelectedSection?.Key ?? "";
 
+    internal AppSettings Draft => _draft;
+
     private void OnFieldChanged()
     {
         IsDirty = !Json.SameContent(_draft, _store.Current);
-        Message = null;
+        Tools.RefreshAdded();
+        _autosave.Stop();
+        if (IsDirty) _autosave.Start();
     }
 
     private void Reload()
     {
+        _autosave.Stop();
         _draft = _store.CloneCurrent();
         IsDirty = false;
+        Message = null;
         BuildFields();
+        Tools.RefreshAdded();
     }
 
-    [RelayCommand]
-    private void Save()
+    /// <summary>
+    /// Saves the edits. The page isn't rebuilt afterwards, so the field being typed in keeps its focus. If a value
+    /// isn't valid nothing is saved and the problem is shown until it's fixed.
+    /// </summary>
+    private void SaveNow()
     {
-        foreach (var f in Fields) f.Commit();
-        var errors = _store.Save(_draft);
+        _autosave.Stop();
+        if (!IsDirty) return;
+        IReadOnlyList<string> errors;
+        _saving = true;
+        try { errors = _store.Save(_draft); }
+        finally { _saving = false; }
         if (errors.Count > 0)
         {
             MessageIsError = true;
-            Message = string.Join(Environment.NewLine, errors);
+            Message = "Not saved yet: " + string.Join(Environment.NewLine, errors);
             return;
         }
-        _draft = _store.CloneCurrent();
         IsDirty = false;
-        BuildFields();
         MessageIsError = false;
-        Message = "Saved. Changes are applied immediately.";
-    }
-
-    [RelayCommand]
-    private void Revert()
-    {
-        Reload();
-        Message = null;
+        Message = $"Saved at {DateTime.Now:HH:mm:ss}";
     }
 
     [RelayCommand]
@@ -134,11 +144,26 @@ public sealed partial class SettingsViewModel : ObservableObject, IPageViewModel
         if (!IsDirty) Reload();
     }
 
-    public void OnNavigatedFrom() { }
+    /// <summary>Leaving the page saves straight away rather than waiting.</summary>
+    public void OnNavigatedFrom() => SaveNow();
 }
 
-public sealed record DetectedMonitor(string Name, string MonitorId, bool IsActive);
-public sealed record DetectedAudio(string Name, bool IsActive);
+/// <summary>A monitor found by "Detect monitors"; <see cref="IsAdded"/> once it's in the list.</summary>
+public sealed partial class DetectedMonitor(string name, string monitorId, bool isActive) : ObservableObject
+{
+    public string Name { get; } = name;
+    public string MonitorId { get; } = monitorId;
+    public bool IsActive { get; } = isActive;
+    [ObservableProperty] public partial bool IsAdded { get; set; }
+}
+
+/// <summary>An audio device found by "Detect devices"; <see cref="IsAdded"/> once it's in the list.</summary>
+public sealed partial class DetectedAudio(string name, bool isActive) : ObservableObject
+{
+    public string Name { get; } = name;
+    public bool IsActive { get; } = isActive;
+    [ObservableProperty] public partial bool IsAdded { get; set; }
+}
 
 /// <summary>Helpers shown under particular settings pages (detect monitors, clear retained commands, …).</summary>
 public sealed partial class SettingsTools(
@@ -188,7 +213,18 @@ public sealed partial class SettingsTools(
         }
         foreach (var m in found.OrderByDescending(m => m.IsActive))
             Monitors.Add(new DetectedMonitor(m.FriendlyName, m.MonitorId, m.IsActive));
+        RefreshAdded();
         ToolMessage = Monitors.Count == 0 ? "No monitors found." : null;
+    }
+
+    /// <summary>Marks the detected devices that are already in the settings (also after one is added or removed).</summary>
+    public void RefreshAdded()
+    {
+        var draft = page.Draft;
+        foreach (var m in Monitors)
+            m.IsAdded = draft.Displays.Displays.Any(d => d.MonitorId.Equals(m.MonitorId, StringComparison.OrdinalIgnoreCase));
+        foreach (var a in AudioDevices)
+            a.IsAdded = draft.Audio.Sinks.Any(s => s.Match.Equals(a.Name, StringComparison.OrdinalIgnoreCase) || s.Name.Equals(a.Name, StringComparison.OrdinalIgnoreCase));
     }
 
     [RelayCommand]
@@ -202,6 +238,7 @@ public sealed partial class SettingsTools(
         var devices = await audio.GetDevicesAsync();
         foreach (var d in devices.DistinctBy(d => d.Name).OrderByDescending(d => d.IsActive).ThenBy(d => d.Name))
             AudioDevices.Add(new DetectedAudio(d.Name, d.IsActive));
+        RefreshAdded();
     }
 
     [RelayCommand]

@@ -1,17 +1,38 @@
-<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.DashboardView">
-    <ScrollViewer>
-        <StackPanel Margin="28,20,28,28">
-            <TextBlock Text="{Binding DeviceName}" Classes="title" />
-            <Border Classes="card">
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="{Binding Mqtt.State, Converter={StaticResource StateToBrush}}" />
-                    <TextBlock Text="{Binding ConnectionText}" TextWrapping="Wrap" MaxWidth="700" />
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:SensorBridge.App.Views"
+             x:Class="SensorBridge.App.Views.DashboardView">
+    <UserControl.Resources>
+        <!--  A picker tile: icon above its name  -->
+        <DataTemplate x:Key="ChoiceTile">
+            <Button Classes="tile" Classes.selected="{Binding IsSelected}" Command="{Binding ClickCommand}" ToolTip.Tip="{Binding ToolTip}">
+                <StackPanel Spacing="6">
+                    <Path Classes="icon" Width="22" Height="22" HorizontalAlignment="Center" Data="{Binding Icon, Converter={StaticResource Icon}}" />
+                    <TextBlock Text="{Binding Label}" FontSize="12" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="86" />
                 </StackPanel>
-            </Border>
+            </Button>
+        </DataTemplate>
+        <ItemsPanelTemplate x:Key="Wrap"><WrapPanel /></ItemsPanelTemplate>
+    </UserControl.Resources>
 
-            <Border Classes="card warning" Margin="0,8,0,0" DataContext="{Binding Access}" IsVisible="{Binding ShowBanner}">
+    <ScrollViewer>
+        <StackPanel Margin="32,24,32,32">
+            <!--  Header  -->
+            <DockPanel Margin="0,0,0,16">
+                <Border DockPanel.Dock="Right" Classes="pill" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding Mqtt.State, Converter={StaticResource StateToBrush}}" />
+                        <TextBlock Text="{Binding ConnectionText}" FontSize="12" MaxWidth="420" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+                <StackPanel>
+                    <TextBlock Text="{Binding DeviceName}" FontSize="26" FontWeight="Bold" />
+                    <TextBlock Text="Dashboard" Classes="caption" FontSize="13" />
+                </StackPanel>
+            </DockPanel>
+
+            <Border Classes="card warning" Margin="0,0,0,8" DataContext="{Binding Access}" IsVisible="{Binding ShowBanner}">
                 <DockPanel>
-                    <Button DockPanel.Dock="Right" Classes="accent" Content="Grant access" Command="{Binding GrantCommand}" Margin="16,0,0,0" />
+                    <Button DockPanel.Dock="Right" Classes="accent" Content="Grant access" Command="{Binding GrantCommand}" Margin="16,0,0,0" VerticalAlignment="Center" />
                     <StackPanel>
                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
                         <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
@@ -19,148 +40,240 @@
                 </DockPanel>
             </Border>
 
+            <!--  Sensors  -->
             <StackPanel IsVisible="{Binding Hardware.IsRunning}">
-                <TextBlock Text="Sensors" Classes="section" />
-                <ItemsControl ItemsSource="{Binding Tiles}">
-                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <DockPanel Margin="0,8,0,12">
+                    <Button DockPanel.Dock="Right" Classes="flat" Command="{Binding ResetStatsCommand}" ToolTip.Tip="Start min, average and max again" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Path Classes="icon" Data="{Binding Source=reset, Converter={StaticResource Icon}}" />
+                            <TextBlock Text="Reset stats" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <TextBlock Text="Sensors" FontSize="17" FontWeight="SemiBold" />
+                        <TextBlock Text="Click a sensor to show its graph" Classes="caption" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding Tiles}" ItemsPanel="{StaticResource Wrap}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Classes="card" Width="168" Margin="0,0,8,8">
+                            <Button Classes="stat" Classes.expanded="{Binding IsExpanded}" Command="{Binding ToggleExpandedCommand}" IsVisible="{Binding HasData}">
                                 <StackPanel>
-                                    <TextBlock Text="{Binding Label}" Classes="caption" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0" Spacing="4">
-                                        <TextBlock Text="{Binding Value}" FontSize="24" FontWeight="SemiBold" />
-                                        <TextBlock Text="{Binding Unit}" VerticalAlignment="Bottom" Classes="caption" Margin="0,0,0,3" />
+                                    <DockPanel>
+                                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Fill="{Binding Accent}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Group}" DockPanel.Dock="Right" Classes="caption" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Label}" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,6,0,0">
+                                        <TextBlock Text="{Binding Value}" FontSize="28" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Unit}" Classes="caption" FontSize="14" VerticalAlignment="Bottom" Margin="0,0,0,5" />
                                     </StackPanel>
+                                    <views:LineGraph Height="34" Margin="0,4,0,4" History="{Binding History}" Revision="{Binding Revision}"
+                                                     Stroke="{Binding Accent}" FixedMax="{Binding FixedMax}" Window="0:2:0" />
+                                    <TextBlock Text="{Binding Stats}" Classes="caption" FontSize="11" TextWrapping="NoWrap" />
                                 </StackPanel>
-                            </Border>
+                            </Button>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+
+                <!--  Open graphs  -->
+                <StackPanel IsVisible="{Binding HasExpanded}" Spacing="10" Margin="0,4,0,0">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Right" Background="{DynamicResource TileBrush}" CornerRadius="8" Padding="3">
+                            <ItemsControl ItemsSource="{Binding GraphRanges}">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Classes="segment" Classes.selected="{Binding IsSelected}" Content="{Binding Label}" Command="{Binding ClickCommand}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                        <TextBlock Text="Graphs" Classes="sub" />
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding ExpandedTiles}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Classes="card" Margin="0,0,0,10">
+                                    <StackPanel Spacing="8">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Classes="flat" Command="{Binding ToggleExpandedCommand}" ToolTip.Tip="Close the graph">
+                                                <Path Classes="icon" Data="{Binding Source=cancel, Converter={StaticResource Icon}}" />
+                                            </Button>
+                                            <Ellipse Width="10" Height="10" Fill="{Binding Accent}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="20" FontWeight="SemiBold">
+                                                <Run Text="{Binding Value}" /><Run Text=" " /><Run Text="{Binding Unit}" FontSize="13" />
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding Stats}" Classes="caption" Margin="16,0,0,0" VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <views:LineGraph Height="190" ShowAxes="True" History="{Binding History}" Revision="{Binding Revision}"
+                                                         Stroke="{Binding Accent}" FixedMax="{Binding FixedMax}" Unit="{Binding Unit}"
+                                                         Window="{Binding $parent[UserControl].DataContext.GraphWindow}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
             </StackPanel>
 
+            <!--  Controls  -->
             <TextBlock Text="Controls" Classes="section" />
             <WrapPanel>
                 <WrapPanel.Styles>
-                    <Style Selector="WrapPanel > Border.card"><Setter Property="Width" Value="340" /><Setter Property="Margin" Value="0,0,10,10" /></Style>
+                    <Style Selector="WrapPanel > Border.card"><Setter Property="Width" Value="460" /><Setter Property="Margin" Value="0,0,12,12" /><Setter Property="VerticalAlignment" Value="Top" /></Style>
                 </WrapPanel.Styles>
+
                 <Border Classes="card" IsVisible="{Binding Displays.IsRunning}">
                     <StackPanel>
-                        <TextBlock Text="Displays" Classes="card" />
-                        <ComboBox ItemsSource="{Binding Displays.Options}" SelectedItem="{Binding SelectedDisplay}" />
-                        <ItemsControl Margin="0,10,0,0" ItemsSource="{Binding Outputs}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <DockPanel>
-                                        <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding IsOn}" />
-                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                                    </DockPanel>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <DockPanel Margin="0,0,0,12">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" ToolTip.Tip="On: picking a display adds it alongside the ones already on. Click a lit display to turn it off.">
+                                <TextBlock Text="Multiple" Classes="caption" VerticalAlignment="Center" />
+                                <ToggleSwitch IsChecked="{Binding MultipleDisplays}" />
+                            </StackPanel>
+                            <Path Classes="icon" Data="{Binding Source=monitor, Converter={StaticResource Icon}}" Margin="0,0,10,0" />
+                            <TextBlock Text="Displays" Classes="sub" FontSize="15" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding DisplayTiles}" ItemsPanel="{StaticResource Wrap}" ItemTemplate="{StaticResource ChoiceTile}" />
                     </StackPanel>
                 </Border>
+
                 <Border Classes="card" IsVisible="{Binding Audio.IsRunning}">
                     <StackPanel>
-                        <TextBlock Text="Audio" Classes="card" />
-                        <ComboBox ItemsSource="{Binding Audio.SinkNames}" SelectedItem="{Binding SelectedSink}" />
-                        <DockPanel Margin="0,12,0,0">
-                            <TextBlock DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Text="{Binding Volume, StringFormat='{}{0:0}%'}" />
-                            <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" />
+                        <DockPanel Margin="0,0,0,12">
+                            <Path Classes="icon" Data="{Binding Source=speaker, Converter={StaticResource Icon}}" Margin="0,0,10,0" />
+                            <TextBlock Text="Audio" Classes="sub" FontSize="15" />
                         </DockPanel>
-                        <DockPanel>
-                            <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding Muted}" />
-                            <TextBlock Text="Mute" VerticalAlignment="Center" />
+                        <ItemsControl ItemsSource="{Binding SinkTiles}" ItemsPanel="{StaticResource Wrap}" ItemTemplate="{StaticResource ChoiceTile}" />
+                        <DockPanel Margin="0,6,0,0">
+                            <Button DockPanel.Dock="Left" Classes="flat" Command="{Binding ToggleMuteCommand}" ToolTip.Tip="Mute" Margin="0,0,8,0">
+                                <Path Classes="icon" Data="{Binding MuteIcon, Converter={StaticResource Icon}}" />
+                            </Button>
+                            <TextBlock DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Text="{Binding Volume, StringFormat='{}{0:0}%'}" />
+                            <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" VerticalAlignment="Center" />
                         </DockPanel>
                     </StackPanel>
                 </Border>
+
+                <Border Classes="card" IsVisible="{Binding Power.IsRunning}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <Path Classes="icon" Data="{Binding Source=performance, Converter={StaticResource Icon}}" Margin="0,0,10,0" />
+                            <TextBlock Text="Power mode" Classes="sub" FontSize="15" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding ProfileTiles}" ItemsPanel="{StaticResource Wrap}" ItemTemplate="{StaticResource ChoiceTile}" />
+
+                        <StackPanel IsVisible="{Binding Power.HasGpuPower}" Margin="0,8,0,0">
+                            <DockPanel Margin="0,0,0,8">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" ToolTip.Tip="On: each power mode sets its own GPU power. Picking a level turns this off.">
+                                    <TextBlock Text="Follow power mode" Classes="caption" VerticalAlignment="Center" />
+                                    <ToggleSwitch IsChecked="{Binding GpuFollowsMode}" />
+                                </StackPanel>
+                                <TextBlock Text="GPU power" Classes="sub" />
+                            </DockPanel>
+                            <ItemsControl ItemsSource="{Binding GpuTiles}" ItemsPanel="{StaticResource Wrap}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Classes="tile small" Classes.selected="{Binding IsSelected}" Command="{Binding ClickCommand}" ToolTip.Tip="{Binding ToolTip}">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Viewbox Width="18" Height="18"><Path Classes="icon" Stretch="None" Width="24" Height="24" Data="{Binding Icon, Converter={StaticResource Icon}}" StrokeThickness="3" /></Viewbox>
+                                                <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <StackPanel IsVisible="{Binding Power.HasCpuLimit}" Spacing="6" Margin="0,8,0,0">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding CpuLimitOn}" />
+                                <TextBlock Text="CPU power limit" Classes="sub" />
+                            </DockPanel>
+                            <Grid ColumnDefinitions="*,10,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding CpuLimitOn}">
+                                <TextBlock Classes="caption" Text="PL1 sustained (W)" Margin="0,0,0,4" />
+                                <TextBlock Grid.Column="2" Classes="caption" Text="PL2 boost (W)" Margin="0,0,0,4" />
+                                <NumericUpDown Grid.Row="1" Value="{Binding CpuPl1}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
+                                <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding CpuPl2}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
+                            </Grid>
+                            <TextBlock Classes="caption" Text="{Binding Power.CpuLimitsNow}" />
+                        </StackPanel>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Power.StatusMessage}" Foreground="#D29922" Margin="0,8,0,0"
+                                   IsVisible="{Binding Power.StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                </Border>
+
                 <Border Classes="card" IsVisible="{Binding Cooler.IsRunning}">
                     <StackPanel>
-                        <DockPanel>
+                        <DockPanel Margin="0,0,0,4">
                             <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding CoolerOn}" />
-                            <TextBlock Text="Laptop cooler" Classes="card" />
+                            <Path Classes="icon" Data="{Binding Source=fan, Converter={StaticResource Icon}}" Margin="0,0,10,0" />
+                            <TextBlock Text="Laptop cooler" Classes="sub" FontSize="15" />
                         </DockPanel>
-                        <TextBlock Classes="caption" Margin="0,0,0,10">
+                        <TextBlock Classes="caption" Margin="0,0,0,12">
                             <TextBlock.Text>
                                 <MultiBinding Converter="{StaticResource CoolerSummary}">
                                     <Binding Path="Cooler.IsConnected" /><Binding Path="Cooler.Temperature" /><Binding Path="Cooler.IsOn" /><Binding Path="Cooler.Speed" />
                                 </MultiBinding>
                             </TextBlock.Text>
                         </TextBlock>
-                        <ComboBox ItemsSource="{Binding Cooler.PresetNames}" SelectedItem="{Binding CoolerPreset}" />
-                        <DockPanel Margin="0,12,0,0">
+                        <ItemsControl ItemsSource="{Binding CoolerTiles}" ItemsPanel="{StaticResource Wrap}" ItemTemplate="{StaticResource ChoiceTile}" />
+                        <DockPanel Margin="0,4,0,0">
                             <TextBlock DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Text="{Binding CoolerSpeed, StringFormat='{}{0:0}%'}" />
                             <Slider Minimum="1" Maximum="100" Value="{Binding CoolerSpeed}" ToolTip.Tip="Setting a speed switches to Manual" />
                         </DockPanel>
                     </StackPanel>
                 </Border>
-                <Border Classes="card" IsVisible="{Binding Power.IsRunning}">
-                    <StackPanel Spacing="8">
-                        <TextBlock Text="Power mode" Classes="card" />
-                        <ComboBox ItemsSource="{Binding Power.ProfileNames}" SelectedItem="{Binding SelectedProfile}" />
-                        <StackPanel Spacing="4" Margin="0,8,0,0" IsVisible="{Binding Power.HasGpuPower}">
-                            <TextBlock Text="GPU power" />
-                            <ComboBox ItemsSource="{Binding Power.GpuPowerLevels}" SelectedItem="{Binding SelectedGpuPower}" ToolTip.Tip="Choosing a level by hand turns off 'Follow power mode'" />
-                            <DockPanel>
-                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding GpuFollowsMode}" />
-                                <TextBlock Text="Follow power mode" VerticalAlignment="Center" Classes="caption" />
-                            </DockPanel>
-                        </StackPanel>
-                        <StackPanel Spacing="4" Margin="0,8,0,0" IsVisible="{Binding Power.HasCpuLimit}">
-                            <DockPanel>
-                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding CpuLimitOn}" />
-                                <TextBlock Text="CPU power limit" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto">
-                                <TextBlock Classes="caption" Text="PL1 sustained (W)" />
-                                <TextBlock Grid.Column="2" Classes="caption" Text="PL2 boost (W)" />
-                                <NumericUpDown Grid.Row="1" Value="{Binding CpuPl1}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
-                                <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding CpuPl2}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
-                            </Grid>
-                            <TextBlock Classes="caption" Text="{Binding Power.CpuLimitsNow}" />
-                        </StackPanel>
-                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Power.StatusMessage}"
-                                   IsVisible="{Binding Power.StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    </StackPanel>
-                </Border>
-                <Border Classes="card" IsVisible="{Binding Away.IsRunning}">
-                    <StackPanel>
-                        <DockPanel>
-                            <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding AwayOn}" />
-                            <TextBlock Text="Away mode" Classes="card" />
-                        </DockPanel>
-                        <TextBlock Classes="caption" Text="Switches to the away display and audio output and locks display and audio changes." />
-                    </StackPanel>
-                </Border>
-                <Border Classes="card" IsVisible="{Binding Sqm.IsRunning}">
-                    <StackPanel>
-                        <DockPanel>
-                            <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding SqmOn}" />
-                            <TextBlock Text="Router SQM" Classes="card" />
-                        </DockPanel>
-                        <TextBlock Classes="caption" Text="{Binding Sqm.StatusMessage}" />
-                    </StackPanel>
-                </Border>
-                <Border Classes="card">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="Activity" Classes="card" />
-                        <TextBlock IsVisible="{Binding Idle.IsRunning}" Text="{Binding Idle.IsActive, Converter={StaticResource BoolToText}, ConverterParameter='Active at the PC|Idle'}" />
-                        <TextBlock IsVisible="{Binding Media.IsRunning}" TextWrapping="Wrap" Text="{Binding Media.NowPlaying, StringFormat='Media: {0}'}" />
-                        <TextBlock IsVisible="{Binding Streaming.IsStreaming}" Text="Game stream active" />
-                    </StackPanel>
-                </Border>
+
                 <Border Classes="card" IsVisible="{Binding Pc.IsRunning}">
                     <StackPanel>
-                        <TextBlock Text="PC" Classes="card" />
+                        <DockPanel Margin="0,0,0,12">
+                            <Path Classes="icon" Data="{Binding Source=laptop, Converter={StaticResource Icon}}" Margin="0,0,10,0" />
+                            <TextBlock Text="PC" Classes="sub" FontSize="15" />
+                        </DockPanel>
                         <WrapPanel>
-                            <WrapPanel.Styles><Style Selector="Button"><Setter Property="Margin" Value="0,0,6,6" /></Style></WrapPanel.Styles>
-                            <Button Content="Lock" Command="{Binding LockCommand}" />
-                            <Button Content="Sleep" Command="{Binding SleepCommand}" />
-                            <Button Content="Hibernate" Command="{Binding HibernateCommand}" />
-                            <Button Content="Restart" Command="{Binding RestartCommand}" />
-                            <Button Content="Shut down" Command="{Binding ShutdownCommand}" />
-                            <Button Content="Cancel shutdown" Command="{Binding CancelShutdownCommand}" />
+                            <WrapPanel.Styles>
+                                <Style Selector="Button.tile"><Setter Property="Height" Value="64" /></Style>
+                            </WrapPanel.Styles>
+                            <Button Classes="tile" Command="{Binding LockCommand}"><StackPanel Spacing="5"><Path Classes="icon" HorizontalAlignment="Center" Data="{Binding Source=lock, Converter={StaticResource Icon}}" /><TextBlock Text="Lock" FontSize="12" HorizontalAlignment="Center" /></StackPanel></Button>
+                            <Button Classes="tile" Command="{Binding SleepCommand}"><StackPanel Spacing="5"><Path Classes="icon" HorizontalAlignment="Center" Data="{Binding Source=sleep, Converter={StaticResource Icon}}" /><TextBlock Text="Sleep" FontSize="12" HorizontalAlignment="Center" /></StackPanel></Button>
+                            <Button Classes="tile" Command="{Binding HibernateCommand}"><StackPanel Spacing="5"><Path Classes="icon" HorizontalAlignment="Center" Data="{Binding Source=hibernate, Converter={StaticResource Icon}}" /><TextBlock Text="Hibernate" FontSize="12" HorizontalAlignment="Center" /></StackPanel></Button>
+                            <Button Classes="tile" Command="{Binding RestartCommand}"><StackPanel Spacing="5"><Path Classes="icon" HorizontalAlignment="Center" Data="{Binding Source=restart, Converter={StaticResource Icon}}" /><TextBlock Text="Restart" FontSize="12" HorizontalAlignment="Center" /></StackPanel></Button>
+                            <Button Classes="tile" Command="{Binding ShutdownCommand}"><StackPanel Spacing="5"><Path Classes="icon" HorizontalAlignment="Center" Data="{Binding Source=shutdown, Converter={StaticResource Icon}}" /><TextBlock Text="Shut down" FontSize="12" HorizontalAlignment="Center" /></StackPanel></Button>
+                            <Button Classes="tile" Command="{Binding CancelShutdownCommand}" ToolTip.Tip="Cancel a pending restart or shutdown"><StackPanel Spacing="5"><Path Classes="icon" HorizontalAlignment="Center" Data="{Binding Source=cancel, Converter={StaticResource Icon}}" /><TextBlock Text="Cancel" FontSize="12" HorizontalAlignment="Center" /></StackPanel></Button>
                         </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="card">
+                    <StackPanel Spacing="14">
+                        <DockPanel IsVisible="{Binding Away.IsRunning}">
+                            <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding AwayOn}" />
+                            <Path Classes="icon" Data="{Binding Source=shield, Converter={StaticResource Icon}}" Margin="0,0,12,0" VerticalAlignment="Top" />
+                            <StackPanel>
+                                <TextBlock Text="Away mode" Classes="sub" />
+                                <TextBlock Classes="caption" Text="Switches to the away display and audio output and locks display and audio changes." />
+                            </StackPanel>
+                        </DockPanel>
+                        <DockPanel IsVisible="{Binding Sqm.IsRunning}">
+                            <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding SqmOn}" />
+                            <Path Classes="icon" Data="{Binding Source=globe, Converter={StaticResource Icon}}" Margin="0,0,12,0" VerticalAlignment="Top" />
+                            <StackPanel>
+                                <TextBlock Text="Router SQM" Classes="sub" />
+                                <TextBlock Classes="caption" Text="{Binding Sqm.StatusMessage}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <DockPanel>
+                            <Path Classes="icon" Data="{Binding Source=activity, Converter={StaticResource Icon}}" Margin="0,0,12,0" VerticalAlignment="Top" />
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Activity" Classes="sub" />
+                                <TextBlock IsVisible="{Binding Idle.IsRunning}" Classes="caption" Text="{Binding Idle.IsActive, Converter={StaticResource BoolToText}, ConverterParameter='Active at the PC|Idle'}" />
+                                <TextBlock IsVisible="{Binding Media.NowPlaying, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes="caption" Text="{Binding Media.NowPlaying, StringFormat='Media: {0}'}" />
+                                <TextBlock IsVisible="{Binding Streaming.IsStreaming}" Classes="caption" Text="Game stream active" />
+                            </StackPanel>
+                        </DockPanel>
                     </StackPanel>
                 </Border>
             </WrapPanel>

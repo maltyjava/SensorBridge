@@ -32,6 +32,8 @@ public sealed partial class DisplayFeature(
     [ObservableProperty] public partial string ActiveDisplay { get; private set; } = "None";
     [ObservableProperty] public partial IReadOnlyList<string> Options { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyDictionary<string, bool> OutputStates { get; private set; } = new Dictionary<string, bool>();
+    /// <summary>Multiple mode: picking a display adds it alongside the ones already on.</summary>
+    [ObservableProperty] public partial bool MultipleMode { get; private set; }
 
     protected override DisplaySettings SelectSettings(AppSettings s) => s.Displays;
 
@@ -148,6 +150,7 @@ public sealed partial class DisplayFeature(
 
         ActiveDisplay = active;
         OutputStates = states;
+        MultipleMode = _manualMode;
         Publish("control/display_device/state", active, immediate);
         Publish("control/active_display/state", active, immediate);
         foreach (var (name, on) in states)
@@ -219,6 +222,17 @@ public sealed partial class DisplayFeature(
             return;
         }
         await TurnOnOrOffAsync(name, turnOn: true);
+    });
+
+    /// <summary>
+    /// Turns Multiple mode on or off without changing what's on screen (unlike picking "Multiple" in Home Assistant,
+    /// which keeps only one display when it ends). The next display picked follows the new mode.
+    /// </summary>
+    public Task SetMultipleModeAsync(bool on) => RunCommandAsync($"Multiple displays → {(on ? "on" : "off")}", async () =>
+    {
+        _override = null;
+        _manualMode = on;
+        await RefreshAsync(immediate: true);
     });
 
     /// <summary>The Output switches: same rules as picking a display, and in Multiple mode they can also remove one.</summary>

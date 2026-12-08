@@ -1,33 +1,57 @@
-<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.SensorsView">
-    <DockPanel Margin="28,20,28,20">
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:SensorBridge.App.Views"
+             x:Class="SensorBridge.App.Views.SensorsView">
+    <DockPanel Margin="32,24,32,20">
         <StackPanel DockPanel.Dock="Top">
-            <TextBlock Text="Sensors" Classes="title" />
-            <TextBlock Classes="caption" Margin="0,-8,0,12" Text="Every sensor found on this PC. Tick 'Publish' to add a sensor to Home Assistant as its own entity." />
+            <TextBlock Text="Sensors" Classes="title" Margin="0,0,0,4" />
+            <TextBlock Classes="caption" FontSize="13" Margin="0,0,0,16" Text="Every sensor found on this PC, with its minimum, average and maximum since SensorBridge started (or the last reset). Click a sensor for its graph; tick 'Publish' to add it to Home Assistant as its own entity." />
             <DockPanel Margin="0,0,0,10">
+                <Button DockPanel.Dock="Right" Classes="flat" Command="{Binding ResetStatsCommand}" Margin="8,0,0,0" ToolTip.Tip="Start min, average and max again">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Path Classes="icon" Data="{Binding Source=reset, Converter={StaticResource Icon}}" />
+                        <TextBlock Text="Reset stats" FontSize="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <CheckBox DockPanel.Dock="Right" Content="Only published" IsChecked="{Binding OnlyPublished}" Margin="12,0,0,0" />
                 <TextBox PlaceholderText="Filter by name, device or type" Text="{Binding Filter}" />
             </DockPanel>
             <TextBlock Text="{Binding Status}" Classes="caption" Margin="0,0,0,8" />
-            <Grid ColumnDefinitions="90,3*,3*,*,*" Margin="12,0">
-                <TextBlock Text="Publish" Classes="caption" />
-                <TextBlock Grid.Column="1" Text="Device" Classes="caption" />
-                <TextBlock Grid.Column="2" Text="Sensor" Classes="caption" />
-                <TextBlock Grid.Column="3" Text="Type" Classes="caption" />
-                <TextBlock Grid.Column="4" Text="Value" Classes="caption" />
+            <Grid ColumnDefinitions="28,64,3*,3*,90,*,*,*,*" Margin="12,0,12,4">
+                <TextBlock Grid.Column="1" Text="Publish" Classes="caption" />
+                <TextBlock Grid.Column="2" Text="Device" Classes="caption" />
+                <TextBlock Grid.Column="3" Text="Sensor" Classes="caption" />
+                <TextBlock Grid.Column="4" Text="Type" Classes="caption" />
+                <TextBlock Grid.Column="5" Text="Value" Classes="caption" />
+                <TextBlock Grid.Column="6" Text="Min" Classes="caption" />
+                <TextBlock Grid.Column="7" Text="Avg" Classes="caption" />
+                <TextBlock Grid.Column="8" Text="Max" Classes="caption" />
             </Grid>
         </StackPanel>
-        <ListBox ItemsSource="{Binding View}">
-            <ListBox.ItemTemplate>
-                <DataTemplate>
-                    <Grid ColumnDefinitions="90,3*,3*,*,*">
-                        <CheckBox IsChecked="{Binding IsPublished}" MinHeight="0" />
-                        <TextBlock Grid.Column="1" Text="{Binding Hardware}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="3" Text="{Binding Type}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="4" Text="{Binding Value}" VerticalAlignment="Center" />
-                    </Grid>
-                </DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
+        <Border Classes="card" Padding="4">
+            <ListBox ItemsSource="{Binding View}" Background="Transparent">
+                <ListBox.Styles>
+                    <Style Selector="ListBoxItem"><Setter Property="Padding" Value="8,2" /><Setter Property="CornerRadius" Value="6" /></Style>
+                </ListBox.Styles>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <Grid ColumnDefinitions="28,64,3*,3*,90,*,*,*,*" Background="Transparent" Tapped="OnRowTapped" Cursor="Hand">
+                                <Path Classes="icon" Width="14" Height="14" VerticalAlignment="Center" HorizontalAlignment="Left" Data="{Binding Source=chevron, Converter={StaticResource Icon}}" />
+                                <CheckBox Grid.Column="1" IsChecked="{Binding IsPublished}" MinHeight="0" />
+                                <TextBlock Grid.Column="2" Text="{Binding Hardware}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="3" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="4" Text="{Binding Type}" VerticalAlignment="Center" Classes="caption" />
+                                <TextBlock Grid.Column="5" Text="{Binding Value}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="6" Text="{Binding Min}" VerticalAlignment="Center" Classes="caption" />
+                                <TextBlock Grid.Column="7" Text="{Binding Average}" VerticalAlignment="Center" Classes="caption" />
+                                <TextBlock Grid.Column="8" Text="{Binding Max}" VerticalAlignment="Center" Classes="caption" />
+                            </Grid>
+                            <views:LineGraph IsVisible="{Binding IsExpanded}" Height="140" Margin="28,6,8,10" ShowAxes="True" Window="0:15:0"
+                                             History="{Binding History}" Revision="{Binding Revision}" Stroke="{Binding Accent}" FixedMax="{Binding FixedMax}" Unit="{Binding Unit}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
     </DockPanel>
 </UserControl>

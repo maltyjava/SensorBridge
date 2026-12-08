@@ -1,45 +1,98 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SensorBridge.App.Views;
 using SensorBridge.Core.Features;
 using SensorBridge.Core.Hardware;
 using SensorBridge.Core.HomeAssistant;
 using SensorBridge.Core.Mqtt;
+using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
 
 namespace SensorBridge.App.ViewModels;
 
-public sealed partial class SensorTile(string label, string unit, Func<HardwareSnapshot, double?> read) : ObservableObject
+/// <summary>Accent colours for the kinds of sensor, used by tiles and graphs.</summary>
+public static class SensorColors
 {
-    public string Label { get; } = label;
-    public string Unit { get; } = unit;
+    public static readonly IBrush Temperature = new SolidColorBrush(Color.Parse("#F97316"));
+    public static readonly IBrush Load = new SolidColorBrush(Color.Parse("#3B82F6"));
+    public static readonly IBrush Power = new SolidColorBrush(Color.Parse("#A855F7"));
+    public static readonly IBrush Memory = new SolidColorBrush(Color.Parse("#14B8A6"));
+    public static readonly IBrush Other = new SolidColorBrush(Color.Parse("#64748B"));
 
-    [ObservableProperty] public partial string Value { get; private set; } = "—";
-
-    public void Update(HardwareSnapshot snapshot) =>
-        Value = read(snapshot) is { } v ? $"{v:0.#}" : "—";
+    public static IBrush ForUnit(string unit) => unit switch
+    {
+        "°C" => Temperature,
+        "W" => Power,
+        "%" => Load,
+        _ => Other,
+    };
 }
 
-public sealed partial class OutputToggle(string name, Func<bool, Task> change) : ObservableObject
+/// <summary>
+/// One sensor on the dashboard: its value, min/average/max since the last reset and a graph of the last hour.
+/// </summary>
+public sealed partial class SensorTile(string label, string group, string unit, IBrush accent, Func<HardwareSnapshot, double?> read, Action<SensorTile> expandedChanged)
+    : ObservableObject
 {
-    private bool _syncing;
+    public string Label { get; } = label;
+    public string Group { get; } = group;
+    public string Unit { get; } = unit;
+    public IBrush Accent { get; } = accent;
+    public SensorHistory History { get; } = new(TimeSpan.FromHours(1));
+    public double FixedMax => Unit == "%" ? 100 : double.NaN;
 
-    public string Name { get; } = name;
+    [ObservableProperty] public partial string Value { get; private set; } = "—";
+    [ObservableProperty] public partial string Stats { get; private set; } = "";
+    [ObservableProperty] public partial int Revision { get; private set; }
+    [ObservableProperty] public partial bool HasData { get; private set; }
+    [ObservableProperty] public partial bool IsExpanded { get; set; }
 
-    [ObservableProperty] public partial bool IsOn { get; set; }
-
-    public void Sync(bool on)
+    public void Update(HardwareSnapshot snapshot)
     {
-        _syncing = true;
-        IsOn = on;
-        _syncing = false;
+        if (snapshot.Timestamp == DateTime.MinValue) return;
+        var v = read(snapshot);
+        History.Add(DateTime.Now, v);
+        Value = v is { } x ? Format(x) : "—";
+        if (v is not null) HasData = true;
+        ShowStats();
     }
 
-    partial void OnIsOnChanged(bool value)
+    public void ResetStats()
     {
-        if (!_syncing) Ui.Fire(() => change(value), $"Display {Name}");
+        History.ResetStats();
+        ShowStats();
     }
+
+    private void ShowStats()
+    {
+        Stats = History.Min is { } min ? $"Min {Format(min)}   Avg {Format(History.Average!.Value)}   Max {Format(History.Max!.Value)}" : "";
+        Revision = History.Revision;
+    }
+
+    internal static string Format(double v) => Math.Abs(v) >= 100 ? $"{v:0}" : $"{v:0.#}";
+
+    [RelayCommand] private void ToggleExpanded() => IsExpanded = !IsExpanded;
+
+    partial void OnIsExpandedChanged(bool value) => expandedChanged(this);
+}
+
+/// <summary>
+/// A tile in a picker (a display, audio output, power mode…). <see cref="IsSelected"/> follows the real state;
+/// clicking runs the action.
+/// </summary>
+public sealed partial class ChoiceTile(string key, string label, string icon, Func<ChoiceTile, Task> click) : ObservableObject
+{
+    public string Key { get; } = key;
+    public string Label { get; } = label;
+    public string Icon { get; } = icon;
+    public string? ToolTip { get; init; }
+
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+
+    [RelayCommand] private void Click() => Ui.Fire(() => click(this), Label);
 }
 
 /// <summary>
@@ -74,36 +127,47 @@ public sealed partial class DashboardViewModel : ObservableObject
         Idle = host.Get<IdleFeature>();
         Streaming = host.Get<StreamingFeature>();
 
+        SensorTile Tile(string label, string group, string unit, IBrush accent, Func<HardwareSnapshot, double?> read) =>
+            new(label, group, unit, accent, read, OnTileExpanded);
         Tiles =
         [
-            new("CPU temperature", "°C", s => s.CpuValue("package_temp") ?? s.CpuValue("core_temp_max")),
-            new("CPU load", "%", s => s.CpuValue("cpu_load")),
-            new("CPU power", "W", s => s.CpuValue("cpu_power")),
-            new("GPU temperature", "°C", s => s.GpuValue("gpu_temp")),
-            new("GPU load", "%", s => s.GpuValue("gpu_load")),
-            new("GPU power", "W", s => s.GpuValue("gpu_power_w")),
-            new("VRAM used", "%", s => s.GpuValue("gpu_mem_used_pct")),
-            new("iGPU load", "%", s => s.GpuValue("igpu_load")),
-            new("iGPU power", "W", s => s.GpuValue("igpu_power_w")),
-            new("RAM used", "%", s => s.CpuValue("ram_used_pct")),
-            new("NVMe 1", "°C", s => s.CpuValue("nvme_1_temp")),
-            new("NVMe 2", "°C", s => s.CpuValue("nvme_2_temp")),
+            Tile("CPU temperature", "CPU", "°C", SensorColors.Temperature, s => s.CpuValue("package_temp") ?? s.CpuValue("core_temp_max")),
+            Tile("CPU load", "CPU", "%", SensorColors.Load, s => s.CpuValue("cpu_load")),
+            Tile("CPU power", "CPU", "W", SensorColors.Power, s => s.CpuValue("cpu_power")),
+            Tile("GPU temperature", "GPU", "°C", SensorColors.Temperature, s => s.GpuValue("gpu_temp")),
+            Tile("GPU load", "GPU", "%", SensorColors.Load, s => s.GpuValue("gpu_load")),
+            Tile("GPU power", "GPU", "W", SensorColors.Power, s => s.GpuValue("gpu_power_w")),
+            Tile("VRAM used", "GPU", "%", SensorColors.Memory, s => s.GpuValue("gpu_mem_used_pct")),
+            Tile("iGPU load", "iGPU", "%", SensorColors.Load, s => s.GpuValue("igpu_load")),
+            Tile("iGPU power", "iGPU", "W", SensorColors.Power, s => s.GpuValue("igpu_power_w")),
+            Tile("RAM used", "System", "%", SensorColors.Memory, s => s.CpuValue("ram_used_pct")),
+            Tile("NVMe 1", "System", "°C", SensorColors.Temperature, s => s.CpuValue("nvme_1_temp")),
+            Tile("NVMe 2", "System", "°C", SensorColors.Temperature, s => s.CpuValue("nvme_2_temp")),
         ];
+        GraphRanges =
+        [
+            Range("1m", TimeSpan.FromMinutes(1)), Range("5m", TimeSpan.FromMinutes(5)),
+            Range("15m", TimeSpan.FromMinutes(15)), Range("1h", TimeSpan.FromHours(1)),
+        ];
+        GraphRanges[1].IsSelected = true;
 
         Watch(Hardware, nameof(HardwareFeature.Snapshot), () => { foreach (var t in Tiles) t.Update(Hardware.Snapshot); });
-        Watch(Displays, nameof(DisplayFeature.ActiveDisplay), () => Sync(() => SelectedDisplay = Displays.ActiveDisplay));
-        Watch(Displays, nameof(DisplayFeature.OutputStates), SyncOutputs);
-        Watch(Audio, nameof(AudioFeature.CurrentSink), () => Sync(() => SelectedSink = Audio.CurrentSink));
+        Watch(Displays, nameof(DisplayFeature.OutputStates), SyncDisplays);
+        Watch(Displays, nameof(DisplayFeature.MultipleMode), () => Sync(() => MultipleDisplays = Displays.MultipleMode));
+        Watch(Audio, nameof(AudioFeature.SinkNames), SyncSinks);
+        Watch(Audio, nameof(AudioFeature.CurrentSink), SyncSinks);
         Watch(Audio, nameof(AudioFeature.Volume), () => Sync(() => Volume = Audio.Volume));
         Watch(Audio, nameof(AudioFeature.Muted), () => Sync(() => Muted = Audio.Muted));
-        Watch(Power, nameof(PowerProfileFeature.CurrentProfile), () => Sync(() => SelectedProfile = Power.CurrentProfile));
-        Watch(Power, nameof(PowerProfileFeature.GpuPower), () => Sync(() => SelectedGpuPower = Power.GpuPower == "" ? null : Power.GpuPower));
+        Watch(Power, nameof(PowerProfileFeature.ProfileNames), SyncProfiles);
+        Watch(Power, nameof(PowerProfileFeature.CurrentProfile), SyncProfiles);
+        Watch(Power, nameof(PowerProfileFeature.GpuPower), SyncGpu);
         Watch(Power, nameof(PowerProfileFeature.GpuFollowsMode), () => Sync(() => GpuFollowsMode = Power.GpuFollowsMode));
         Watch(Power, nameof(PowerProfileFeature.CpuLimitOn), () => Sync(() => CpuLimitOn = Power.CpuLimitOn));
         Watch(Power, nameof(PowerProfileFeature.CpuPl1), () => Sync(() => CpuPl1 = Power.CpuPl1));
         Watch(Power, nameof(PowerProfileFeature.CpuPl2), () => Sync(() => CpuPl2 = Power.CpuPl2));
+        Watch(Cooler, nameof(CoolerFeature.PresetNames), SyncCooler);
+        Watch(Cooler, nameof(CoolerFeature.Preset), SyncCooler);
         Watch(Cooler, nameof(CoolerFeature.IsOn), () => Sync(() => CoolerOn = Cooler.IsOn));
-        Watch(Cooler, nameof(CoolerFeature.Preset), () => Sync(() => CoolerPreset = Cooler.Preset));
         Watch(Cooler, nameof(CoolerFeature.Speed), () => Sync(() => { if (Cooler.Speed > 0) CoolerSpeed = Cooler.Speed; }));
         Watch(Away, nameof(AwayModeFeature.IsOn), () => Sync(() => AwayOn = Away.IsOn));
         Watch(Sqm, nameof(SqmFeature.IsOn), () => Sync(() => SqmOn = Sqm.IsOn == true));
@@ -129,38 +193,152 @@ public sealed partial class DashboardViewModel : ObservableObject
     public StreamingFeature Streaming { get; }
 
     public IReadOnlyList<SensorTile> Tiles { get; }
-    public ObservableCollection<OutputToggle> Outputs { get; } = [];
+    /// <summary>Tiles whose graph is open, in the order they were opened.</summary>
+    public ObservableCollection<SensorTile> ExpandedTiles { get; } = [];
+    public IReadOnlyList<ChoiceTile> GraphRanges { get; }
+    [ObservableProperty] public partial TimeSpan GraphWindow { get; private set; } = TimeSpan.FromMinutes(5);
+    public bool HasExpanded => ExpandedTiles.Count > 0;
+
+    public ObservableCollection<ChoiceTile> DisplayTiles { get; } = [];
+    public ObservableCollection<ChoiceTile> SinkTiles { get; } = [];
+    public ObservableCollection<ChoiceTile> ProfileTiles { get; } = [];
+    public ObservableCollection<ChoiceTile> GpuTiles { get; } = [];
+    public ObservableCollection<ChoiceTile> CoolerTiles { get; } = [];
 
     public string DeviceName => _settings.Current.Mqtt.DeviceName;
 
     public string ConnectionText => Bridge.InPowerTransition ? "Offline for sleep/shutdown" : Mqtt.StatusText;
 
-    [ObservableProperty] public partial string? SelectedDisplay { get; set; }
-    [ObservableProperty] public partial string? SelectedSink { get; set; }
+    [ObservableProperty] public partial bool MultipleDisplays { get; set; }
     [ObservableProperty] public partial double Volume { get; set; }
     [ObservableProperty] public partial bool Muted { get; set; }
-    [ObservableProperty] public partial string? SelectedProfile { get; set; }
-    [ObservableProperty] public partial string? SelectedGpuPower { get; set; }
     [ObservableProperty] public partial bool GpuFollowsMode { get; set; }
     [ObservableProperty] public partial bool CpuLimitOn { get; set; }
     [ObservableProperty] public partial decimal? CpuPl1 { get; set; }
     [ObservableProperty] public partial decimal? CpuPl2 { get; set; }
     [ObservableProperty] public partial bool CoolerOn { get; set; }
-    [ObservableProperty] public partial string? CoolerPreset { get; set; }
     [ObservableProperty] public partial double CoolerSpeed { get; set; } = 30;
     [ObservableProperty] public partial bool AwayOn { get; set; }
     [ObservableProperty] public partial bool SqmOn { get; set; }
 
     private bool FromUser => _syncing == 0;
 
-    partial void OnSelectedDisplayChanged(string? value)
+    // ---- Sensors
+
+    private ChoiceTile Range(string label, TimeSpan window) => new(label, label, "", tile =>
     {
-        if (FromUser && value is not null && value != Displays.ActiveDisplay) Ui.Fire(() => Displays.SelectAsync(value), "Display switch");
+        Ui.Post(() =>
+        {
+            foreach (var r in GraphRanges) r.IsSelected = r == tile;
+            GraphWindow = window;
+        });
+        return Task.CompletedTask;
+    });
+
+    private void OnTileExpanded(SensorTile tile)
+    {
+        if (tile.IsExpanded && !ExpandedTiles.Contains(tile)) ExpandedTiles.Add(tile);
+        else if (!tile.IsExpanded) ExpandedTiles.Remove(tile);
+        OnPropertyChanged(nameof(HasExpanded));
     }
 
-    partial void OnSelectedSinkChanged(string? value)
+    [RelayCommand]
+    private void ResetStats()
     {
-        if (FromUser && value is not null && value != Audio.CurrentSink) Ui.Fire(() => Audio.SelectAsync(value), "Audio switch");
+        foreach (var t in Tiles) t.ResetStats();
+    }
+
+    // ---- Pickers
+
+    /// <summary>Rebuilds <paramref name="tiles"/> if the names changed, then marks the selected ones.</summary>
+    private static void SyncTiles(ObservableCollection<ChoiceTile> tiles, IReadOnlyList<string> names, Func<string, ChoiceTile> make, Func<string, bool> selected)
+    {
+        if (!tiles.Select(t => t.Key).SequenceEqual(names))
+        {
+            tiles.Clear();
+            foreach (var name in names) tiles.Add(make(name));
+        }
+        foreach (var t in tiles) t.IsSelected = selected(t.Key);
+    }
+
+    /// <summary>Shows the click straight away in a pick-one group; the real state follows (and corrects it if it failed).</summary>
+    private static void SelectOnly(IEnumerable<ChoiceTile> tiles, ChoiceTile chosen) => Ui.Post(() =>
+    {
+        foreach (var t in tiles) t.IsSelected = t == chosen;
+    });
+
+    private void SyncDisplays()
+    {
+        var states = Displays.OutputStates;
+        SyncTiles(DisplayTiles, states.Keys.ToList(),
+            name => new ChoiceTile(name, name, Icons.ForDisplay(name), tile =>
+            {
+                if (Displays.MultipleMode) return Displays.SetOutputAsync(tile.Key, !tile.IsSelected);
+                SelectOnly(DisplayTiles, tile);
+                return Displays.SelectAsync(tile.Key);
+            }),
+            name => states.GetValueOrDefault(name));
+    }
+
+    private void SyncSinks() => SyncTiles(SinkTiles, Audio.SinkNames,
+        name => new ChoiceTile(name, name, Icons.ForAudio(name), tile =>
+        {
+            SelectOnly(SinkTiles, tile);
+            return Audio.SelectAsync(tile.Key);
+        }),
+        name => name == Audio.CurrentSink);
+
+    private void SyncProfiles() => SyncTiles(ProfileTiles, Power.ProfileNames,
+        name => new ChoiceTile(name, name, ProfileIcon(name), tile =>
+        {
+            SelectOnly(ProfileTiles, tile);
+            return Power.SelectAsync(tile.Key);
+        }),
+        name => name == Power.CurrentProfile);
+
+    private string ProfileIcon(string name)
+    {
+        var guid = _settings.Current.PowerProfiles.Profiles.FirstOrDefault(p => p.Name == name)?.Guid ?? name;
+        return PowerProfiles.Resolve(guid) switch
+        {
+            "performance" => "performance",
+            "power-saver" => "eco",
+            _ => "balanced",
+        };
+    }
+
+    private void SyncGpu() => SyncTiles(GpuTiles, Power.GpuPowerLevels,
+        level => new ChoiceTile(level, level switch
+            {
+                OmenMon.BasePower => "Base",
+                OmenMon.ExtraPower => "Extra",
+                _ => "Boost",
+            },
+            level switch
+            {
+                OmenMon.BasePower => "level1",
+                OmenMon.ExtraPower => "level2",
+                _ => "level3",
+            },
+            tile =>
+            {
+                SelectOnly(GpuTiles, tile);
+                return Power.SetGpuPowerAsync(tile.Key);
+            })
+        { ToolTip = level + (level == OmenMon.BasePower ? " (lowest)" : level == OmenMon.ExtraPower ? " (custom TGP)" : " (custom TGP and Dynamic Boost)") },
+        level => level == Power.GpuPower);
+
+    private void SyncCooler() => SyncTiles(CoolerTiles, Cooler.PresetNames,
+        name => new ChoiceTile(name, name, name == CoolerFeature.Manual ? "manual" : "fan", tile =>
+        {
+            SelectOnly(CoolerTiles, tile);
+            return Cooler.SetPresetAsync(tile.Key);
+        }),
+        name => name == Cooler.Preset);
+
+    partial void OnMultipleDisplaysChanged(bool value)
+    {
+        if (FromUser && value != Displays.MultipleMode) Ui.Fire(() => Displays.SetMultipleModeAsync(value), "Multiple displays");
     }
 
     partial void OnVolumeChanged(double value)
@@ -170,18 +348,13 @@ public sealed partial class DashboardViewModel : ObservableObject
 
     partial void OnMutedChanged(bool value)
     {
+        OnPropertyChanged(nameof(MuteIcon));
         if (FromUser && value != Audio.Muted) Ui.Fire(() => Audio.SetMuteAsync(value), "Mute");
     }
 
-    partial void OnSelectedProfileChanged(string? value)
-    {
-        if (FromUser && value is not null && value != Power.CurrentProfile) Ui.Fire(() => Power.SelectAsync(value), "Power mode");
-    }
+    [RelayCommand] private void ToggleMute() => Muted = !Muted;
 
-    partial void OnSelectedGpuPowerChanged(string? value)
-    {
-        if (FromUser && value is not null && value != Power.GpuPower) Ui.Fire(() => Power.SetGpuPowerAsync(value), "GPU power");
-    }
+    public string MuteIcon => Muted ? "mute" : "speaker";
 
     partial void OnGpuFollowsModeChanged(bool value)
     {
@@ -206,11 +379,6 @@ public sealed partial class DashboardViewModel : ObservableObject
     partial void OnCoolerOnChanged(bool value)
     {
         if (FromUser && value != Cooler.IsOn) Ui.Fire(() => Cooler.SetPowerAsync(value), "Cooler power");
-    }
-
-    partial void OnCoolerPresetChanged(string? value)
-    {
-        if (FromUser && value is not null && value != Cooler.Preset) Ui.Fire(() => Cooler.SetPresetAsync(value), "Cooler preset");
     }
 
     partial void OnCoolerSpeedChanged(double value)
@@ -245,26 +413,6 @@ public sealed partial class DashboardViewModel : ObservableObject
     {
         if (await Ui.ConfirmAsync("Shut down PC", $"Shut down in {_settings.Current.PcPower.ShutdownDelaySeconds} seconds?", "Shut down"))
             Ui.Fire(Pc.ShutdownAsync, "Shutdown");
-    }
-
-    private void SyncOutputs()
-    {
-        Ui.Post(() =>
-        {
-            var states = Displays.OutputStates;
-            if (Outputs.Select(o => o.Name).SequenceEqual(states.Keys))
-            {
-                foreach (var output in Outputs) output.Sync(states[output.Name]);
-                return;
-            }
-            Outputs.Clear();
-            foreach (var (name, on) in states)
-            {
-                var toggle = new OutputToggle(name, value => Displays.SetOutputAsync(name, value));
-                toggle.Sync(on);
-                Outputs.Add(toggle);
-            }
-        });
     }
 
     /// <summary>Applies a model change to the UI without treating it as a user action.</summary>

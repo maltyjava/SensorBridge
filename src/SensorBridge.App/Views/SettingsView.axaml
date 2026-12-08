@@ -1,8 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.SettingsView" x:Name="Root">
-    <Grid Margin="20,20,0,0" ColumnDefinitions="230,*">
+    <Grid Margin="24,24,0,0" ColumnDefinitions="230,*">
         <DockPanel>
             <TextBlock DockPanel.Dock="Top" Text="Settings" Classes="title" Margin="8,0,0,12" />
-            <ListBox ItemsSource="{Binding Sections}" SelectedItem="{Binding SelectedSection}" Background="Transparent">
+            <ListBox Classes="nav" ItemsSource="{Binding Sections}" SelectedItem="{Binding SelectedSection}" Background="Transparent">
                 <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}" /></DataTemplate></ListBox.ItemTemplate>
             </ListBox>
         </DockPanel>
@@ -60,7 +60,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <DockPanel Margin="0,3">
-                                                <Button DockPanel.Dock="Right" Content="Add" Command="{Binding #Root.DataContext.Tools.AddMonitorCommand}" CommandParameter="{Binding}" />
+                                                <Button DockPanel.Dock="Right" MinWidth="76" Content="{Binding IsAdded, Converter={StaticResource BoolToText}, ConverterParameter='Added|Add'}" IsEnabled="{Binding !IsAdded}" Command="{Binding #Root.DataContext.Tools.AddMonitorCommand}" CommandParameter="{Binding}" />
                                                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
                                                     <TextBlock Text="{Binding MonitorId, StringFormat='ID {0}'}" />
@@ -80,7 +80,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <DockPanel Margin="0,3">
-                                                <Button DockPanel.Dock="Right" Content="Add" Command="{Binding #Root.DataContext.Tools.AddAudioCommand}" CommandParameter="{Binding}" />
+                                                <Button DockPanel.Dock="Right" MinWidth="76" Content="{Binding IsAdded, Converter={StaticResource BoolToText}, ConverterParameter='Added|Add'}" IsEnabled="{Binding !IsAdded}" Command="{Binding #Root.DataContext.Tools.AddAudioCommand}" CommandParameter="{Binding}" />
                                                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding Name}" />
                                                     <TextBlock Text="{Binding IsActive, Converter={StaticResource BoolToText}, ConverterParameter='· connected|· not connected'}" />
@@ -95,21 +95,19 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <Border Grid.Row="1" Padding="16,10,28,14" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                               Classes.error="{Binding MessageIsError}">
-                        <TextBlock.Styles><Style Selector="TextBlock.error"><Setter Property="Foreground" Value="IndianRed" /></Style></TextBlock.Styles>
-                    </TextBlock>
-                    <DockPanel>
-                        <Button DockPanel.Dock="Left" Content="Open settings file" Command="{Binding OpenSettingsFileCommand}" />
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                            <TextBlock Text="Unsaved changes" Classes="caption" VerticalAlignment="Center" IsVisible="{Binding IsDirty}" />
-                            <Button Content="Revert" Command="{Binding RevertCommand}" IsEnabled="{Binding IsDirty}" />
-                            <Button Content="Save" Classes="accent" Command="{Binding SaveCommand}" IsEnabled="{Binding IsDirty}" />
-                        </StackPanel>
-                    </DockPanel>
-                </StackPanel>
+            <Border Grid.Row="1" Padding="16,10,28,14" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource CardBorderBrush}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Classes="flat" Content="Open settings file" Command="{Binding OpenSettingsFileCommand}" FontSize="12" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Path Classes="icon" Width="14" Height="14" Stroke="MediumSeaGreen" Data="{Binding Source=check, Converter={StaticResource Icon}}" IsVisible="{Binding !MessageIsError}" />
+                        <TextBlock Text="Changes save automatically" Classes="caption" VerticalAlignment="Center"
+                                   IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                        <TextBlock Text="{Binding Message}" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" MaxWidth="640"
+                                   IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes.error="{Binding MessageIsError}">
+                            <TextBlock.Styles><Style Selector="TextBlock.error"><Setter Property="Foreground" Value="IndianRed" /></Style></TextBlock.Styles>
+                        </TextBlock>
+                    </StackPanel>
+                </DockPanel>
             </Border>
         </Grid>
     </Grid>

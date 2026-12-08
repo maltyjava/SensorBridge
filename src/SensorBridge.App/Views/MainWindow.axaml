@@ -1,12 +1,25 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.MainWindow"
         Title="SensorBridge" Icon="avares://SensorBridge/Assets/icon.png"
-        Width="1180" Height="820" MinWidth="900" MinHeight="600" WindowStartupLocation="CenterScreen">
-    <Grid ColumnDefinitions="210,*">
-        <ListBox Margin="8" ItemsSource="{Binding Pages}" SelectedItem="{Binding Selected}" Background="Transparent">
-            <ListBox.ItemTemplate>
-                <DataTemplate><TextBlock Text="{Binding Title}" FontSize="14" Margin="4,3" /></DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
+        Width="1240" Height="860" MinWidth="900" MinHeight="600" WindowStartupLocation="CenterScreen">
+    <Grid ColumnDefinitions="220,*">
+        <Border Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="12,18,12,12">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="10" Margin="8,0,0,20">
+                    <Image Source="avares://SensorBridge/Assets/icon.png" Width="30" Height="30" />
+                    <TextBlock Text="SensorBridge" FontSize="17" FontWeight="Bold" VerticalAlignment="Center" />
+                </StackPanel>
+                <ListBox Classes="nav" ItemsSource="{Binding Pages}" SelectedItem="{Binding Selected}" Background="Transparent">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Path Classes="icon" Width="18" Height="18" Data="{Binding Title, Converter={StaticResource Icon}}" />
+                                <TextBlock Text="{Binding Title}" FontSize="14" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
         <ContentControl Grid.Column="1" Content="{Binding Selected.Page}" />
     </Grid>
 </Window>
