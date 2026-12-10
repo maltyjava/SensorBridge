@@ -87,11 +87,18 @@ public partial class App : Application
                 ctx.Cancel = true;
                 Dispatcher.UIThread.Post(() => _ = QuitAsync());
             }));
-        Desktop.ShutdownRequested += (_, e) =>
+        // The desktop session is ending (sign-out, restart or shutdown). Cancelling this would tell the desktop that
+        // SensorBridge refused, and it would call off the shutdown, so finish here (briefly) and let it go on.
+        Desktop.ShutdownRequested += (_, _) =>
         {
             if (_quitting) return;
-            e.Cancel = true;
-            _ = QuitAsync();
+            _quitting = true;
+            _log?.LogInformation("The desktop session is ending");
+            _services!.GetRequiredService<PowerEvents>().NotifyShuttingDown();
+            _services.GetRequiredService<TrayMenu>().Hide();
+            try { Task.Run(_services.GetRequiredService<FeatureHost>().StopAsync).Wait(TimeSpan.FromSeconds(5)); }
+            catch (Exception ex) { _log?.LogWarning(ex, "Shutdown did not finish cleanly"); }
+            Log.CloseAndFlush();
         };
 
         var tray = _services.GetRequiredService<TrayMenu>();

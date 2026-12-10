@@ -53,6 +53,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         _lease = monitor.Acquire();
         Context.Power.Suspending += OnSuspending;
         Context.Power.Resumed += OnResumed;
+        Context.Power.ShuttingDown += OnShuttingDown;
 
         await RunCommandAsync("Cooler startup", ApplyStartupAsync);
         RunEvery(() => TimeSpan.FromSeconds(Settings.CurveIntervalSeconds), _ => RunSilentlyAsync(TickAsync), "Cooler loop");
@@ -62,6 +63,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     {
         Context.Power.Suspending -= OnSuspending;
         Context.Power.Resumed -= OnResumed;
+        Context.Power.ShuttingDown -= OnShuttingDown;
         _lease?.Dispose();
         _lease = null;
         _device?.Dispose();
@@ -301,6 +303,18 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         }
         Log.LogInformation("Cooler ready: {State}, preset {Preset}, {Speed}%", IsOn ? "on" : "off", Preset, Speed);
         PublishState(immediate: true);
+    }
+
+    /// <summary>
+    /// The laptop keeps its USB ports powered when it's off, so the cooler would keep running. The remembered state is
+    /// left alone, so the next start still restores it.
+    /// </summary>
+    private void OnShuttingDown()
+    {
+        if (!Settings.TurnOffOnShutdown || _device is null) return;
+        if (_device.Poll() is { IsOn: false }) return;
+        Log.LogInformation("Turning the cooler off because the PC is shutting down");
+        if (!_device.Send(LlanoProtocol.Off)) Log.LogWarning("Cooler OFF command failed");
     }
 
     private void OnSuspending()

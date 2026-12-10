@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace SensorBridge.Core.Platform;
 
-/// <summary>Suspend/resume (from systemd-logind) and display-change notifications, in one place.</summary>
+/// <summary>Suspend/resume and shutdown (from systemd-logind) and display-change notifications, in one place.</summary>
 public sealed class PowerEvents : IDisposable
 {
     private readonly ILogger<PowerEvents> _log;
@@ -13,11 +13,15 @@ public sealed class PowerEvents : IDisposable
     private Timer? _displayTimer;
     private string? _connectors;
     private bool _disposed;
+    private int _shuttingDown;
 
     public PowerEvents(ILogger<PowerEvents> log) => _log = log;
 
     public event Action? Suspending;
     public event Action? Resumed;
+
+    /// <summary>The PC is about to shut down or restart, or the desktop session is ending. Raised once.</summary>
+    public event Action? ShuttingDown;
     public event Action? DisplaySettingsChanged;
 
     public DateTime? LastResume { get; private set; }
@@ -32,6 +36,13 @@ public sealed class PowerEvents : IDisposable
 
     private void OnLoginSignal(string line)
     {
+        if (PreparingForShutdown(line) == true)
+        {
+            _log.LogInformation("The PC is shutting down");
+            NotifyShuttingDown();
+            ReleaseSleep();
+            return;
+        }
         if (PreparingForSleep(line) is not { } sleeping) return;
         if (sleeping)
         {
@@ -48,23 +59,36 @@ public sealed class PowerEvents : IDisposable
         }
     }
 
+    /// <summary>
+    /// For the desktop session ending too: signing out or shutting down from the desktop closes SensorBridge before
+    /// logind is asked to power off, so logind's signal would come too late.
+    /// </summary>
+    public void NotifyShuttingDown()
+    {
+        if (Interlocked.Exchange(ref _shuttingDown, 1) == 0) Raise(ShuttingDown, nameof(ShuttingDown));
+    }
+
+    /// <summary>True when about to shut down or restart, false when that was cancelled, null for any other signal.</summary>
+    internal static bool? PreparingForShutdown(string line) =>
+        !line.Contains("Manager.PrepareForShutdown ") ? null : line.Contains("(true");
+
     /// <summary>True when going to sleep, false when waking, null for any other signal.</summary>
     internal static bool? PreparingForSleep(string line) =>
         !line.Contains("Manager.PrepareForSleep ") ? null : line.Contains("(true");
 
     /// <summary>
-    /// A "delay" lock makes logind wait (a few seconds at most) until the handlers above have run. systemd-inhibit
+    /// A "delay" lock makes logind wait (a few seconds at most) until the handlers above have run, for sleep and shutdown. systemd-inhibit
     /// holds it for as long as cat's input is open, so it is also let go if SensorBridge crashes.
     /// </summary>
     private void HoldSleep()
     {
         lock (_gate)
         {
-            if (_inhibitor is not null || _disposed) return;
+            if (_inhibitor is not null || _disposed || _shuttingDown != 0) return;
             try
             {
                 var psi = Shell.StartInfo("systemd-inhibit",
-                    ["--what=sleep", "--mode=delay", "--who=SensorBridge", "--why=Publish the PC's state before sleeping", "cat"]);
+                    ["--what=sleep:shutdown", "--mode=delay", "--who=SensorBridge", "--why=Publish the PC's state and turn off the cooler first", "cat"]);
                 psi.RedirectStandardInput = true;
                 _inhibitor = Process.Start(psi);
             }

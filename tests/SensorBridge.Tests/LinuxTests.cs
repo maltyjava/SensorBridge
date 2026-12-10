@@ -179,6 +179,16 @@ public class SystemFileTests
     [InlineData("/org/freedesktop/login1: org.freedesktop.login1.Manager.SessionNew ('3', objectpath '/x')", null)]
     public void Sleep_signals_are_recognised(string line, bool? expected) => Assert.Equal(expected, PowerEvents.PreparingForSleep(line));
 
+    [Theory]
+    [InlineData("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForShutdown (true,)", true)]
+    [InlineData("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForShutdown (false,)", false)]
+    [InlineData("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)", null)]
+    public void Shutdown_signals_are_recognised(string line, bool? expected) => Assert.Equal(expected, PowerEvents.PreparingForShutdown(line));
+
+    [Fact]
+    public void Cooler_turns_off_at_shutdown_unless_told_not_to() =>
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<CoolerSettings>("{}")!.TurnOffOnShutdown);
+
     [Fact]
     public void Sunshine_port_is_found_by_its_hex_number()
     {

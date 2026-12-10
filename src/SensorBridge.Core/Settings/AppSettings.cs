@@ -495,7 +495,10 @@ public sealed class CoolerSettings : FeatureSettings
     [Setting("Turn off when the PC sleeps", Order = 12)]
     public bool TurnOffOnSleep { get; set; }
 
-    [Setting("After the PC wakes", Order = 13, Description = "Restoring returns the cooler to the state it was in before sleep; if it was switched off less than 30 seconds before sleeping (e.g. by a Home Assistant sleep script), it returns to the state before that. A command received after waking always wins.")]
+    [Setting("Turn off when the PC shuts down", Order = 13, Description = "Also when you sign out or restart. Laptops keep their USB ports powered when they're off, which would keep the cooler running.")]
+    public bool TurnOffOnShutdown { get; set; } = true;
+
+    [Setting("After the PC wakes", Order = 14, Description = "Restoring returns the cooler to the state it was in before sleep; if it was switched off less than 30 seconds before sleeping (e.g. by a Home Assistant sleep script), it returns to the state before that. A command received after waking always wins.")]
     public CoolerResume ResumeBehavior { get; set; } = CoolerResume.RestoreBeforeSleep;
 
     /// <summary>Settings files from before <see cref="ResumeBehavior"/> had this on/off switch instead.</summary>
