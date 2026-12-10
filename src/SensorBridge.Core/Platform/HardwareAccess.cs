@@ -108,6 +108,10 @@ public static class HardwareAccess
             KERNEL_RELEASE=$(uname -r)
             if command -v pacman >/dev/null 2>&1; then
                 KERNEL_PKG=$(pacman -Qqo "/usr/lib/modules/$KERNEL_RELEASE/vmlinuz" 2>/dev/null || true)
+                # The built acpi_call (or acpi_call-lts) suits only Arch's own kernel, and conflicts with the DKMS one.
+                for PREBUILT in acpi_call acpi_call-lts; do
+                    if pacman -Q "$PREBUILT" >/dev/null 2>&1; then pacman -R --noconfirm "$PREBUILT" >>"$ACPI_LOG" 2>&1 || true; fi
+                done
                 pacman -S --needed --noconfirm acpi_call-dkms ${KERNEL_PKG:+"$KERNEL_PKG-headers"} >"$ACPI_LOG" 2>&1 \
                     || pacman -S --needed --noconfirm acpi_call-dkms >>"$ACPI_LOG" 2>&1 || true
             elif command -v apt-get >/dev/null 2>&1; then

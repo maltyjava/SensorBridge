@@ -304,6 +304,7 @@ public class PowerLimitTests
         Assert.StartsWith("set -e\n", script);
         Assert.Contains("\ncd /\n", script);
         Assert.Contains("exit 3", script);
+        Assert.Contains("pacman -R --noconfirm \"$PREBUILT\"", script);
         Assert.DoesNotContain("ACPI_FAILED", HardwareAccess.Script(0x374A, 0xB101, gpu: false));
     }
 
