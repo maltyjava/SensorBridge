@@ -61,6 +61,9 @@ public static class HardwareAccess
     /// </summary>
     internal static string Script(int vendorId, int productId, bool gpu) => $$"""
         set -e
+        # pkexec keeps the caller's directory, which is inside the AppImage's mount: only the user can enter that,
+        # not root or the user pacman downloads as.
+        cd /
         case "$PKEXEC_UID" in ''|*[!0-9]*) echo "run this with pkexec" >&2; exit 1;; esac
         cat > {{RulesFile}} <<RULES
         # Installed by SensorBridge. Delete this file to undo.
@@ -72,6 +75,15 @@ public static class HardwareAccess
         udevadm control --reload
         udevadm trigger --action=add --subsystem-match=powercap --subsystem-match=hidraw
         udevadm settle --timeout=10
+        {{(gpu ? GpuCheck : "")}}
+        """;
+
+    /// <summary>Last, so the rules are in place either way: says why acpi_call is still missing.</summary>
+    private const string GpuCheck = """
+        if [ -n "${ACPI_FAILED:-}" ]; then
+            echo "The acpi_call kernel module couldn't be installed, so GPU power won't work: $(grep -v '^ *$' "$ACPI_LOG" | tail -n 4 | tr '\n' ' ')" >&2
+            exit 3
+        fi
         """;
 
     private static string GpuScript => $$"""
@@ -91,20 +103,25 @@ public static class HardwareAccess
         POLKIT
         chmod 0644 {{OmenGpu.PolkitRule}}
         # acpi_call as DKMS, built for the running kernel (distro packages of the built module only suit stock kernels).
+        ACPI_LOG=$(mktemp)
         if ! modinfo acpi_call >/dev/null 2>&1; then
             KERNEL_RELEASE=$(uname -r)
             if command -v pacman >/dev/null 2>&1; then
                 KERNEL_PKG=$(pacman -Qqo "/usr/lib/modules/$KERNEL_RELEASE/vmlinuz" 2>/dev/null || true)
-                pacman -S --needed --noconfirm acpi_call-dkms ${KERNEL_PKG:+"$KERNEL_PKG-headers"} \
-                    || pacman -S --needed --noconfirm acpi_call-dkms || true
+                pacman -S --needed --noconfirm acpi_call-dkms ${KERNEL_PKG:+"$KERNEL_PKG-headers"} >"$ACPI_LOG" 2>&1 \
+                    || pacman -S --needed --noconfirm acpi_call-dkms >>"$ACPI_LOG" 2>&1 || true
             elif command -v apt-get >/dev/null 2>&1; then
-                DEBIAN_FRONTEND=noninteractive apt-get install -y acpi-call-dkms "linux-headers-$KERNEL_RELEASE" \
-                    || DEBIAN_FRONTEND=noninteractive apt-get install -y acpi-call-dkms || true
+                DEBIAN_FRONTEND=noninteractive apt-get install -y acpi-call-dkms "linux-headers-$KERNEL_RELEASE" >"$ACPI_LOG" 2>&1 \
+                    || DEBIAN_FRONTEND=noninteractive apt-get install -y acpi-call-dkms >>"$ACPI_LOG" 2>&1 || true
+            else
+                echo "No package manager SensorBridge knows (pacman, apt-get): install acpi_call yourself." >"$ACPI_LOG"
             fi
         fi
         if modinfo acpi_call >/dev/null 2>&1; then
             echo acpi_call > {{OmenGpu.ModulesLoad}}
             modprobe acpi_call || true
+        else
+            ACPI_FAILED=1
         fi
         """;
 }

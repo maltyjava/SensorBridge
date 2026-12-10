@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.Logging;
 using SensorBridge.Core.Hardware;
 using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
@@ -10,7 +11,7 @@ namespace SensorBridge.App.ViewModels;
 /// Gets access to the hardware only root can use by default (CPU power and its limits, the cooler, GPU power). Shown as a banner on the
 /// dashboard and, once per launch while it's missing, as a prompt at startup.
 /// </summary>
-public sealed partial class HardwareAccessViewModel(SettingsStore settings, RuntimeStateStore state, HardwareMonitor monitor) : ObservableObject
+public sealed partial class HardwareAccessViewModel(SettingsStore settings, RuntimeStateStore state, HardwareMonitor monitor, ILogger<HardwareAccessViewModel> log) : ObservableObject
 {
     [ObservableProperty] public partial bool NeedsCpuPower { get; private set; }
     [ObservableProperty] public partial bool NeedsCooler { get; private set; }
@@ -83,6 +84,8 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
         {
             var (vendor, product) = CoolerIds;
             Error = await HardwareAccess.GrantAsync(vendor, product);
+            if (Error is null) log.LogInformation("Hardware access granted");
+            else log.LogWarning("Hardware access: {Error}", Error);
             await RecheckAsync();
             if (Error is null) monitor.RequestReopen();
         }

@@ -301,6 +301,10 @@ public class PowerLimitTests
         Assert.Contains($"action.lookup(\"program\") == \"{OmenGpu.HelperPath}\" && subject.user == \"$USER_NAME\"", script);
         Assert.Contains("constraint_0_power_limit_uw", script);
         Assert.Contains("acpi_call-dkms ${KERNEL_PKG:+\"$KERNEL_PKG-headers\"}", script);
+        Assert.StartsWith("set -e\n", script);
+        Assert.Contains("\ncd /\n", script);
+        Assert.Contains("exit 3", script);
+        Assert.DoesNotContain("ACPI_FAILED", HardwareAccess.Script(0x374A, 0xB101, gpu: false));
     }
 
     [Fact]
