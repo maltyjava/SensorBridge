@@ -1,7 +1,7 @@
 #!/bin/sh
-# Installs SensorBridge for Linux: downloads the newest Linux release's AppImage and runs it. The AppImage installs
+# Installs SensorBridge for Linux: downloads the newest release's AppImage and runs it. The AppImage installs
 # itself to ~/.local/bin, adds the app menu entry and starts with your desktop session from then on.
-#   curl -fsSL https://raw.githubusercontent.com/maltyjava/SensorBridge/linux/install/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/maltyjava/SensorBridge/main/install/install.sh | sh
 set -eu
 REPO=maltyjava/SensorBridge
 
@@ -11,13 +11,11 @@ dir=$(mktemp -d)
 echo "Finding the newest SensorBridge for Linux..."
 if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
     # Works while the repository is private too.
-    tag=$(gh release list --repo "$REPO" --limit 30 --json tagName -q '.[].tagName' | grep '^linux-v' | head -n 1) \
-        || fail "There's no Linux release yet."
-    echo "Downloading $tag"
-    gh release download "$tag" --repo "$REPO" --pattern SensorBridge.AppImage --dir "$dir" || fail "The download failed."
+    echo "Downloading the latest release"
+    gh release download --repo "$REPO" --pattern SensorBridge.AppImage --dir "$dir" || fail "The download failed."
 else
     url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" \
-        | grep -o "https://github.com/$REPO/releases/download/linux-v[^\"]*\.AppImage" | head -n 1) \
+        | grep -o "https://github.com/$REPO/releases/download/[^\"]*/SensorBridge\.AppImage" | head -n 1) \
         || fail "GitHub couldn't be reached. If the repository is private, sign in with: gh auth login"
     [ -n "$url" ] || fail "There's no Linux release yet."
     echo "Downloading $url"

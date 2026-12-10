@@ -1,53 +1,99 @@
-# SensorBridge (Linux)
+# SensorBridge
 
-Linux PC sensors and controls for Home Assistant over MQTT, in one app with a tray icon and a settings GUI. This is the `linux` branch; the Windows version is on `main`. Topics, entity IDs and payloads are the same, so a dual-boot PC can use the same device ID on both.
+PC sensors and controls for Home Assistant over MQTT, for Windows and Linux, in one app with a tray icon and a settings GUI.
 
-| Feature | How it works on Linux |
-| --- | --- |
-| Hardware sensors | hwmon, RAPL, DRM and cpufreq (sysfs), NVML for NVIDIA |
-| Displays | `kscreen-doctor` (KDE Plasma), `wlr-randr` (wlroots compositors) or `xrandr` (X11). GNOME on Wayland isn't supported |
-| Audio, media level | `pactl`, and `pw-record` (PipeWire) or `parec` (PulseAudio) |
-| Now playing | MPRIS |
-| Idle detection | Wayland `ext-idle-notify`, Mutter (GNOME) or `xprintidle` (X11) |
-| Power mode | power-profiles-daemon; GPU power through HP's firmware (acpi_call); CPU PL1/PL2 through powercap |
-| PC power, sleep and resume | systemd-logind |
-| Game streaming | Sunshine's UDP video port (47998), and/or process names |
-| Laptop cooler, away mode, router SQM | As on Windows |
+- **Hardware sensors**: CPU, GPU, iGPU, RAM and NVMe (temperature, load, power, clocks, VRAM, free space). Any sensor it sees can be published from the Sensors page.
+- **Displays**: switch the active monitor or toggle individual outputs, with an optional audio output per display.
+- **Audio**: default playback device, volume and mute.
+- **Laptop cooler** (Llano V12 Ultra): on/off, speed and temperature-driven presets with hysteresis. Remembers its state across restarts and sleep, and turns off when the PC shuts down.
+- **Power mode**, with GPU power on HP OMEN laptops, **PC power** (sleep, hibernate, restart, shutdown, cancel, lock), **idle detection**, **media playing** (with title/artist/app), **game streaming** (Sunshine), **away mode** and **router SQM** (OpenWrt over SSH).
+- Home Assistant discovery: entities appear automatically. Topics, entity IDs and payloads are the same on both systems and identical to SensorBridge 1.x, so a dual-boot PC can use one device ID, and existing dashboards and automations keep working.
+- Automatic updates from GitHub Releases. Each release has both the Windows and the Linux packages.
 
-Differences from Windows:
-- **GPU power** (HP OMEN laptops) uses the same firmware call as OmenMon: Base Power, Extra Power (custom TGP) or Extra Power with Boost (adds Dynamic Boost; needs `nvidia-powerd` running). It follows the power mode, or stays at a level you choose when 'Follow power mode' is off. It needs the `acpi_call` kernel module (Arch: `acpi_call-dkms`).
-- **CPU power limit** (Intel) sets PL1 and PL2 on both RAPL copies (MSR and MMIO) and sets them again when the firmware changes them. Turned off, the earlier limits are put back.
+| Feature | Windows | Linux |
+| --- | --- | --- |
+| Hardware sensors | LibreHardwareMonitor (built in) with the PawnIO driver | hwmon, RAPL, DRM and cpufreq (sysfs), NVML for NVIDIA |
+| Displays | Windows display API, DisplayConfig PowerShell module as a fallback | `kscreen-doctor` (KDE Plasma), `wlr-randr` (wlroots) or `xrandr` (X11). GNOME on Wayland isn't supported |
+| Audio, media level | Core Audio | `pactl`, and `pw-record` (PipeWire) or `parec` (PulseAudio) |
+| Now playing | Windows media sessions | MPRIS |
+| Idle detection | Last input time | Wayland `ext-idle-notify`, Mutter (GNOME) or `xprintidle` (X11) |
+| Power mode | Windows 11 power mode; GPU power through [OmenMon](https://github.com/seakyy/OmenMon-Reborn) | power-profiles-daemon; GPU power through HP's firmware (acpi_call); CPU PL1/PL2 through powercap |
+| PC power, sleep and resume | Windows power APIs | systemd-logind |
+| Game streaming | Sunshine's UDP video port (47998), and/or process names | The same |
+| Start at sign-in | Task Scheduler task (elevated, no UAC prompt) | systemd user service |
+| Secrets | DPAPI | A key in `secret.key` beside `settings.json`, readable only by you |
+
+## Install on Windows
+
+1. Download `SensorBridge-Setup.exe` from the latest [release](../../releases) and run it. The wizard lets you:
+   - choose the install folder (default `%LocalAppData%\SensorBridge`; any empty folder you can write to without admin rights),
+   - turn on **Start with Windows**,
+   - install the [PawnIO](https://pawnio.eu/) driver, which CPU temperature and power need (only offered if it isn't installed).
+
+   It then installs SensorBridge per user and starts it. `SensorBridge-win-Setup.exe` is still published as a one-click installer with no options (`SensorBridge-win-Setup.exe --installto D:\Apps\SensorBridge` picks the folder from the command line).
+   The installers aren't code-signed, so Windows SmartScreen may ask you to confirm ("More info" → "Run anyway").
+   If PawnIO is missing, SensorBridge also offers to install it on startup and on the Dashboard, and restarts itself afterwards (the driver is only picked up when SensorBridge starts).
+   On launch SensorBridge asks for administrator rights (needed for some hardware sensors). Once **Start with Windows** is on, it elevates through that task and stops asking.
+2. Open SensorBridge from the tray icon → **Settings**: set up **MQTT & Home Assistant**, then **Displays** / **Audio** (*Detect monitors* / *Detect devices* adds yours).
+3. While the repository is private, updates need a GitHub token: create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with read-only **Contents** access to this repository and paste it into **Settings → Updates**.
+
+Settings, state and logs live in `%AppData%\SensorBridge`.
+
+### Moving from SensorBridge 1.x
+
+Quit the old version first (both use the same MQTT client ID and would keep disconnecting each other; SensorBridge 2 warns if it finds 1.x running). Then turn on **Start with Windows** in SensorBridge 2, which replaces the old startup task. The 1.x code is kept in git under the tag `legacy/python-v1`.
+
+Behaviour changes from 1.x:
+- Retained command messages are ignored by default (they made actions re-run on every reconnect). *Settings → MQTT → Clear retained commands* removes any left on the broker.
+- GPU load/temperature come from the "GPU Core" sensor; 1.x took the highest matching sensor (e.g. memory-controller load).
+- **Sleep PC** really sleeps. 1.x used `rundll32 SetSuspendState`, which hibernates when hibernation is enabled; *Settings → PC power → Sleep method* restores the old behaviour.
+- The cooler only skips **OFF** when it is already off (a duplicate OFF puts the firmware in a half-on state); ON is always sent.
+- New entities: *Cancel Shutdown*, *Lock PC*, and now-playing attributes on *Media Playing*.
+
+## Install on Linux
+
+Needs `busctl`, `lsblk` (systemd, util-linux), `gdbus` (glib2), `pactl`/`parec` (libpulse), `pw-record` (PipeWire), and optionally `notify-send`.
+
+1. Download **Install-SensorBridge.desktop** from the latest [release](../../releases) and open it (if your file manager asks, choose to trust or run it). It downloads the newest AppImage, which copies itself to `~/.local/bin/SensorBridge.AppImage`, adds SensorBridge to your app menu, turns on **Start at sign-in** and opens. The same from a terminal:
+   ```
+   curl -fsSL https://raw.githubusercontent.com/maltyjava/SensorBridge/main/install/install.sh | sh
+   ```
+   Or download `SensorBridge.AppImage` itself, make it executable and run it: it installs itself the same way. Updates replace `~/.local/bin/SensorBridge.AppImage` in place.
+2. If SensorBridge says it needs access to hardware, click **Grant access**. It asks for the administrator password once and installs `/etc/udev/rules.d/70-sensorbridge.rules`, which lets your user read CPU power, set the CPU power limit and use the cooler. On HP laptops it also installs `/usr/local/libexec/sensorbridge-gpu-power` (a helper that accepts only the three GPU power levels), a polkit rule `/etc/polkit-1/rules.d/49-sensorbridge.rules` that lets your user run it without a password, the `acpi_call` kernel module if it's missing, and `/etc/modules-load.d/sensorbridge.conf` to load it at boot. SensorBridge itself never runs as root. Delete those files to undo.
+
+Settings, state and logs live in `~/.config/SensorBridge`. To reuse Windows settings, copy `%AppData%\SensorBridge\settings.json` there and enter the MQTT password and GitHub token again (secrets are encrypted per system).
+
+Linux differences:
+- **GPU power** (HP OMEN laptops) uses the same firmware call as OmenMon: Base Power, Extra Power (custom TGP) or Extra Power with Boost (adds Dynamic Boost; needs `nvidia-powerd` running).
+- **CPU power limit** (Intel) sets PL1 and PL2 on both RAPL copies (MSR and MMIO) and sets them again when the firmware changes them. Turned off, the earlier limits are put back. (Linux only.)
 - **Hibernate** needs a swap partition or file; zram alone isn't enough.
-- **Secrets** are encrypted with a key in `secret.key` beside `settings.json`, readable only by you. That protects a copied settings file, not a copied folder (Windows uses DPAPI).
 - **Audio devices** have different names, and sensors published from the Sensors page have different IDs, so pick those again.
 - **iGPU load (Intel)** is the share of time the GPU was awake (not in RC6), which reads higher than Windows' 3D load.
 - **Free space** only counts mounted file systems.
 
-## Install
+## Using it
 
-Needs `busctl`, `lsblk` (systemd, util-linux), `gdbus` (glib2), `pactl`/`parec` (libpulse), `pw-record` (PipeWire), and optionally `notify-send`.
+- **Tray icon**: quick controls for display, audio, power mode, cooler, SQM, away mode and PC power. Double-click to open the window.
+- **Dashboard**: live sensor values and all controls.
+- **Features**: turn whole features on or off. Disabling one removes its entities from Home Assistant.
+- **Settings**: every option, generated from the settings model. Settings that only mean something on the other system are hidden. Use **Move up** and **Move down** to order a list: the display, audio and cooler preset drop-downs in Home Assistant follow that order.
+- **Sensors**: everything the hardware monitor reads; tick **Publish** to create a Home Assistant entity for it.
+- **Logs** and **About** (version, updates, data folder).
 
-1. Download **Install-SensorBridge.desktop** from the newest `linux-v…` [release](../../releases) and open it (if your file manager asks, choose to trust or run it). It downloads the newest AppImage, which copies itself to `~/.local/bin/SensorBridge.AppImage`, adds SensorBridge to your app menu, turns on **Start at sign-in** and opens. The same from a terminal:
-   ```
-   curl -fsSL https://raw.githubusercontent.com/maltyjava/SensorBridge/linux/install/install.sh | sh
-   ```
-   Or download the AppImage itself, make it executable and run it: it installs itself the same way. Updates replace `~/.local/bin/SensorBridge.AppImage` in place.
-2. If SensorBridge says it needs access to hardware, click **Grant access**. It asks for the administrator password once and installs `/etc/udev/rules.d/70-sensorbridge.rules`, which lets your user read CPU power, set the CPU power limit and use the cooler. On HP laptops it also installs `/usr/local/libexec/sensorbridge-gpu-power` (a helper that accepts only the three GPU power levels), a polkit rule `/etc/polkit-1/rules.d/49-sensorbridge.rules` that lets your user run it without a password, and `/etc/modules-load.d/sensorbridge.conf` to load acpi_call at boot. SensorBridge itself never runs as root. Delete those files to undo.
-3. **Settings → General → Start at sign-in** installs a systemd user service.
-
-To reuse Windows settings, copy `%AppData%\SensorBridge\settings.json` to `~/.config/SensorBridge/` and enter the MQTT password and GitHub token again.
-
-Settings, state and logs live in `~/.config/SensorBridge`. Command-line options: `--minimized`, `--data-dir <folder>`, `--enable-autostart`.
+Command-line options: `--minimized`, `--data-dir <folder>` (a separate settings/state/log folder, handy for testing), `--enable-autostart` (turn on start at sign-in; used by the installers), and on Windows `--no-elevate`.
 
 ## Development
 
-Requirements: the .NET 10 SDK.
+Requirements: the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Both versions build on either system; each one's tests and app run on its own system.
 
 ```
 dotnet build SensorBridge.slnx
-dotnet test SensorBridge.slnx
-dotnet run --project src/SensorBridge.App -- --data-dir /tmp/sb-dev
+dotnet test SensorBridge.slnx -f net10.0                        # Linux
+dotnet test SensorBridge.slnx -f net10.0-windows10.0.19041.0    # Windows
+dotnet run --project src/SensorBridge.App -f net10.0 -- --data-dir /tmp/sb-dev
 ```
+
+The projects target `net10.0` (Linux) and `net10.0-windows10.0.19041.0` (Windows). A class that works differently per system has a `Name.Windows.cs` and a `Name.Linux.cs` half with the same API; each build only compiles its own (`Directory.Build.targets`), and `#if WINDOWS` covers the few spots in shared code. Mark a setting or enum value `[OnlyOn(OnlyOn.Windows)]` (or `Linux`) to hide it on the other system; it is still stored, so one settings file works on both.
 
 Tip: in the dev data folder, turn MQTT off (or change the base topic and discovery prefix) so a dev copy never fights the installed one.
 
@@ -56,7 +102,7 @@ Tip: in the dev data folder, turn MQTT off (or change the base topic and discove
 ```
 src/SensorBridge.Core        Everything that isn't UI
 src/SensorBridge.App         Avalonia app: tray, window, view models, views, updates, autostart
-tests/SensorBridge.Tests     Home Assistant compatibility, fan curves, cooler protocol, Linux tool parsing, settings
+tests/SensorBridge.Tests     Home Assistant compatibility, fan curves, cooler protocol, Windows and Linux parsing, settings
 ```
 
 ### Adding a setting
@@ -110,4 +156,11 @@ Features get start/stop, restart-on-settings-change, serialized commands (`RunCo
 
 ### Releasing
 
-Push a tag such as `linux-v2.1.0`. The release workflow builds, tests, packages an AppImage (Velopack) and publishes it. Plain `v*` tags are for Windows releases from `main`.
+Bump nothing by hand; installed copies update themselves from GitHub Releases. Push a tag from `main`:
+
+```
+git tag v2.2.0
+git push origin v2.2.0
+```
+
+The release workflow tests and packages (Velopack) the Windows version, creates the release, then adds the Linux AppImage to the same release. On Windows it also builds `SensorBridge-Setup.exe` with `installer/build-installer.ps1`: an Inno Setup wizard (`installer/SensorBridge.iss`) that bundles Velopack's `SensorBridge-win-Setup.exe` and the PawnIO setup, and runs `SensorBridge-win-Setup.exe --silent --installto <folder>`. Velopack still owns the installed app (uninstaller, shortcuts, updates). To update PawnIO, change its version and SHA-256 in `installer/build-installer.ps1` and `src/SensorBridge.Core/Platform/HardwareAccess.Windows.cs`.

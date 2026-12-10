@@ -1,21 +1,21 @@
-name: Release (Linux)
+name: Release
 
-# Push a tag like linux-v2.1.0 to build, package and publish an AppImage.
-# Plain v* tags stay reserved for Windows releases from main.
+# Push a tag like v2.2.0 to build, package and publish one release with both the Windows and the Linux packages.
+# Installed copies pick it up through their automatic update check (Velopack: releases.win.json and
+# releases.linux.json sit side by side in the same release).
 on:
   push:
-    tags: ['linux-v*.*.*']
+    tags: ['v*.*.*']
 
 permissions:
   contents: write
 
+env:
+  REPO_URL: https://github.com/${{ github.repository }}
+
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      TAG: ${{ github.ref_name }}
-      REPO_URL: https://github.com/${{ github.repository }}
+  windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -24,13 +24,63 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Version from tag
-        run: echo "VERSION=${TAG#linux-v}" >> "$GITHUB_ENV"
+        shell: pwsh
+        run: '"VERSION=$("${{ github.ref_name }}".TrimStart("v"))" >> $env:GITHUB_ENV'
 
       - name: Test
-        run: dotnet test SensorBridge.slnx -c Release
+        run: dotnet test SensorBridge.slnx -c Release -f net10.0-windows10.0.19041.0
 
       - name: Publish
-        run: dotnet publish src/SensorBridge.App -c Release -r linux-x64 --self-contained true -o publish -p:Version=$VERSION
+        run: dotnet publish src/SensorBridge.App -c Release -f net10.0-windows10.0.19041.0 -r win-x64 --self-contained true -o publish -p:Version=${{ env.VERSION }}
+
+      - name: Install Velopack CLI
+        run: dotnet tool install -g vpk --version 1.2.161
+
+      - name: Download previous release (for delta updates)
+        continue-on-error: true
+        run: vpk download github --repoUrl ${{ env.REPO_URL }} --token ${{ secrets.GITHUB_TOKEN }} --outputDir releases
+
+      - name: Package
+        run: >
+          vpk pack --packId SensorBridge --packVersion ${{ env.VERSION }} --packDir publish --mainExe SensorBridge.exe
+          --packTitle SensorBridge --packAuthors "Nalin Mahi" --icon assets/icon.ico --outputDir releases
+
+      - name: Build installer wizard
+        shell: pwsh
+        run: ./installer/build-installer.ps1 -Version ${{ env.VERSION }} -ReleasesDir releases
+
+      - name: Upload to GitHub Releases
+        run: >
+          vpk upload github --repoUrl ${{ env.REPO_URL }} --token ${{ secrets.GITHUB_TOKEN }}
+          --outputDir releases --publish --releaseName "SensorBridge ${{ env.VERSION }}" --tag ${{ github.ref_name }}
+
+      - name: Upload installer wizard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload ${{ github.ref_name }} releases/SensorBridge-Setup.exe --clobber
+
+  linux:
+    # Adds to the release the Windows job created.
+    needs: windows
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version from tag
+        run: echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: dotnet test SensorBridge.slnx -c Release -f net10.0
+
+      - name: Publish
+        run: dotnet publish src/SensorBridge.App -c Release -f net10.0 -r linux-x64 --self-contained true -o publish -p:Version=$VERSION
 
       - name: Install Velopack CLI
         run: dotnet tool install -g vpk --version 1.2.161
@@ -43,13 +93,7 @@ jobs:
       - name: Upload to GitHub Releases
         run: >
           vpk upload github --repoUrl "$REPO_URL" --token "$GH_TOKEN" --outputDir releases
-          --publish --releaseName "SensorBridge $VERSION (Linux)" --tag "$TAG"
+          --merge --publish --releaseName "SensorBridge $VERSION" --tag "$TAG"
 
-      - name: Attach the installer
+      - name: Attach the Linux installer
         run: gh release upload "$TAG" install/Install-SensorBridge.desktop --clobber
-
-      - name: Keep the Windows release marked as latest
-        # Unmarking this one isn't enough: mark the newest Windows release instead.
-        run: |
-          windows=$(gh release list --limit 50 --json tagName -q '.[].tagName' | grep '^v' | head -n 1)
-          if [ -n "$windows" ]; then gh release edit "$windows" --latest; fi

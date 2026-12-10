@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [linux]
+    branches: [main]
   pull_request:
-    branches: [linux]
+    branches: [main]
 
 jobs:
   build:
@@ -19,5 +19,6 @@ jobs:
       - name: Build
         run: dotnet build SensorBridge.slnx -c Release
 
+      # The Windows build is checked here too; its tests run in the release workflow on Windows.
       - name: Test
-        run: dotnet test SensorBridge.slnx -c Release --no-build
+        run: dotnet test SensorBridge.slnx -c Release --no-build -f net10.0
