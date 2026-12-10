@@ -9,6 +9,9 @@ public static class HardwareAccess
 {
     private const string RulesFile = "/etc/udev/rules.d/70-sensorbridge.rules";
 
+    /// <summary>Windows needs a restart after installing its driver; Linux never does.</summary>
+    public static bool NeedsRestart => false;
+
     /// <summary>False when the PC has RAPL power counters this user can't read.</summary>
     public static bool CanReadCpuPower => !Directory.Exists("/sys/class/powercap")
         || Directory.GetDirectories("/sys/class/powercap", "intel-rapl:*")

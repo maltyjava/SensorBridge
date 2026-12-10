@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace SensorBridge.Core.Platform;
 
-/// <summary>Small system calls used by several features.</summary>
+/// <summary>Small system calls used by several features (Linux).</summary>
 public static class Native
 {
     private static readonly string[] Login1 = ["org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager"];
@@ -49,8 +49,8 @@ public static class Native
         return (v[3] + v[4], v.Sum()); // idle + iowait
     }
 
-    /// <summary>Sleeps or hibernates through systemd-logind.</summary>
-    public static async Task SuspendAsync(bool hibernate)
+    /// <summary>Sleeps or hibernates through systemd-logind. <paramref name="legacy"/> is a Windows setting.</summary>
+    public static async Task SuspendAsync(bool hibernate, bool legacy = false)
     {
         var can = await Shell.RunAsync("busctl", ["call", .. Login1, hibernate ? "CanHibernate" : "CanSuspend"]);
         if (can.Ok && !can.Output.Contains("\"yes\""))

@@ -48,11 +48,13 @@ public static class Shell
         Task.Run(() => RunAsync(file, args, null)).GetAwaiter().GetResult();
 
     public static bool Exists(string tool) => (Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin")
-        .Split(':', StringSplitOptions.RemoveEmptyEntries).Any(dir => File.Exists(Path.Combine(dir, tool)));
+        .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        .Any(dir => File.Exists(Path.Combine(dir, tool)) || OperatingSystem.IsWindows() && File.Exists(Path.Combine(dir, tool + ".exe")));
 
     internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args)
     {
-        var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        // CreateNoWindow: on Windows a console tool would otherwise flash up a window.
+        var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args) psi.ArgumentList.Add(a);
         psi.Environment["LC_ALL"] = "C.UTF-8"; // output is parsed
         return psi;

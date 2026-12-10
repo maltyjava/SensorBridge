@@ -7,7 +7,8 @@ using SensorBridge.Core.Settings;
 namespace SensorBridge.Core.Features;
 
 /// <summary>
-/// Detects an active Sunshine stream (it only listens on its video port while a client is connected).
+/// Detects an active Sunshine stream: it only listens on its video port while a client is connected (and on Windows
+/// runs sunshine_wgc_capture only then).
 /// Home Assistant can force the state with control/game_streaming/set ON/OFF; a remote ON is cleared
 /// automatically once local detection has failed for the watchdog period.
 /// </summary>
@@ -69,8 +70,9 @@ public sealed partial class StreamingFeature(FeatureContext context) : FeatureBa
             return processes.Length > 0;
         });
 
-    private static bool Listening(int port) => port > 0 && new[] { "/proc/net/udp", "/proc/net/udp6" }
-        .Where(File.Exists).Any(f => HasUdpPort(File.ReadLines(f), port));
+    private static bool Listening(int port) => port > 0 && (OperatingSystem.IsWindows()
+        ? System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveUdpListeners().Any(e => e.Port == port)
+        : new[] { "/proc/net/udp", "/proc/net/udp6" }.Where(File.Exists).Any(f => HasUdpPort(File.ReadLines(f), port)));
 
     /// <summary>The second column is "address:port" in hex.</summary>
     internal static bool HasUdpPort(IEnumerable<string> lines, int port) => lines.Skip(1)

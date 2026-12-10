@@ -6,15 +6,13 @@ using System.Text.Json.Serialization;
 namespace SensorBridge.Core.Settings;
 
 /// <summary>
-/// Stores secrets encrypted with a per-user key (see <see cref="SecretKey"/>) as "aes:&lt;base64&gt;".
-/// Plain-text values are accepted on read (e.g. a hand-edited file) and encrypted on the next save.
+/// Stores secrets encrypted for this user (see <see cref="SecretKey"/>): "dpapi:&lt;base64&gt;" on Windows,
+/// "aes:&lt;base64&gt;" on Linux. Plain-text values are accepted on read (e.g. a hand-edited file) and encrypted on
+/// the next save.
 /// </summary>
 public sealed class SecretStringConverter : JsonConverter<string>
 {
-    private const string Prefix = "aes:";
-
-    /// <summary>Encrypted by Windows; only Windows can read it, so the secret has to be re-entered.</summary>
-    private const string WindowsPrefix = "dpapi:";
+    private const string Prefix = SecretKey.Prefix;
 
     [ThreadStatic] private static bool _sawPlainText;
     [ThreadStatic] private static int _inMemory;
@@ -52,7 +50,7 @@ public sealed class SecretStringConverter : JsonConverter<string>
     public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         var raw = reader.GetString() ?? "";
-        if (raw.StartsWith(WindowsPrefix, StringComparison.Ordinal)) return "";
+        if (raw.StartsWith(SecretKey.OtherSystemPrefix, StringComparison.Ordinal)) return "";
         if (!raw.StartsWith(Prefix, StringComparison.Ordinal))
         {
             if (raw.Length > 0 && _inMemory == 0) _sawPlainText = true;

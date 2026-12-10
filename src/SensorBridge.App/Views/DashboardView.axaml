@@ -32,7 +32,7 @@
 
             <Border Classes="card warning" Margin="0,0,0,8" DataContext="{Binding Access}" IsVisible="{Binding ShowBanner}">
                 <DockPanel>
-                    <Button DockPanel.Dock="Right" Classes="accent" Content="Grant access" Command="{Binding GrantCommand}" Margin="16,0,0,0" VerticalAlignment="Center" />
+                    <Button DockPanel.Dock="Right" Classes="accent" Content="{Binding GrantLabel}" Command="{Binding GrantCommand}" Margin="16,0,0,0" VerticalAlignment="Center" />
                     <StackPanel>
                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
                         <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />

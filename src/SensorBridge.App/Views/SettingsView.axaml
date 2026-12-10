@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.SettingsView" x:Name="Root">
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:svc="using:SensorBridge.App.Services" x:Class="SensorBridge.App.Views.SettingsView" x:Name="Root">
     <Grid Margin="24,24,0,0" ColumnDefinitions="230,*">
         <DockPanel>
             <TextBlock DockPanel.Dock="Top" Text="Settings" Classes="title" Margin="8,0,0,12" />
@@ -21,12 +21,12 @@
                                 <DockPanel>
                                     <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding AutostartEnabled, Mode=TwoWay}" />
                                     <StackPanel>
-                                        <TextBlock Text="Start at sign-in" FontSize="14" />
-                                        <TextBlock Classes="caption" Text="Installs a systemd user service that starts SensorBridge with your desktop session." />
+                                        <TextBlock Text="{x:Static svc:AutostartService.Label}" FontSize="14" />
+                                        <TextBlock Classes="caption" Text="{x:Static svc:AutostartService.Explanation}" />
                                     </StackPanel>
                                 </DockPanel>
                                 <TextBlock Classes="caption" IsVisible="{Binding AutostartPointsElsewhere}"
-                                           Text="The startup service starts a different copy of SensorBridge. Turn 'Start at sign-in' on to replace it." />
+                                           Text="{x:Static svc:AutostartService.ElsewhereText}" />
                                 <Button Margin="0,12,0,0" Content="Open data folder" Command="{Binding OpenDataFolderCommand}" />
                             </StackPanel>
                         </Border>

@@ -58,7 +58,7 @@ public sealed partial class MediaFeature(FeatureContext context, AudioService au
     {
         try
         {
-            return await Mpris.CurrentAsync(ct);
+            return await Platform.NowPlaying.CurrentAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

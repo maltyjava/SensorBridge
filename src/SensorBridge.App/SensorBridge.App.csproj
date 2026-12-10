@@ -5,15 +5,25 @@
     <AssemblyName>SensorBridge</AssemblyName>
     <RootNamespace>SensorBridge.App</RootNamespace>
     <StartupObject>SensorBridge.App.Program</StartupObject>
-    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(IsWindowsBuild)' != 'true'">linux-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <!-- Views bind to view models of several types; reflection bindings keep the XAML simple. -->
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(IsWindowsBuild)' == 'true'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationIcon>..\..\assets\icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
   <ItemGroup>
     <AvaloniaResource Include="..\..\assets\icon.png" Link="Assets\icon.png" />
     <AvaloniaResource Include="..\..\assets\tray.png" Link="Assets\tray.png" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsWindowsBuild)' != 'true'">
+    <!-- Installed as the app menu icon by DesktopInstall. -->
     <EmbeddedResource Include="..\..\assets\icon.png" LogicalName="sensorbridge.png" />
   </ItemGroup>
 

@@ -54,7 +54,15 @@ public partial class App : Application
 
         _services = ConfigureServices();
         _log = _services.GetRequiredService<ILogger<App>>();
+#if WINDOWS
+        _log.LogInformation("SensorBridge {Version} starting (elevated: {Elevated}, data: {Data})", AppInfo.Version, Native.IsElevated, AppPaths.DataDirectory);
+        // Read before the hardware monitor opens: LibreHardwareMonitor only picks up PawnIO at startup.
+        if (PawnIo.Status != PawnIoStatus.Ready)
+            _log.LogWarning("PawnIO driver {Status} (installed version: {Version}); CPU temperature and power are unavailable", PawnIo.Status, PawnIo.InstalledVersion?.ToString() ?? "none");
+        if (Elevation.LastError is { } elevationError) _log.LogWarning("{Error}", elevationError);
+#else
         _log.LogInformation("SensorBridge {Version} starting (data: {Data})", AppInfo.Version, AppPaths.DataDirectory);
+#endif
 
         Dispatcher.UIThread.UnhandledException += (_, e) =>
         {
@@ -79,6 +87,14 @@ public partial class App : Application
         };
 
         _services.GetRequiredService<PowerEvents>().Start();
+
+#if WINDOWS
+        if (settings.Current.Mqtt.Enabled && SingleInstance.LegacyVersionRunning() && !await ConfirmLegacyStoppedAsync())
+        {
+            await QuitAsync();
+            return;
+        }
+#endif
 
         // Signing out or shutting down ends with one of these: tell Home Assistant we're going offline.
         foreach (var signal in new[] { PosixSignal.SIGTERM, PosixSignal.SIGINT, PosixSignal.SIGHUP })
@@ -129,6 +145,33 @@ public partial class App : Application
         await access.PromptAtStartupAsync();
     }
 
+#if WINDOWS
+    /// <summary>The Python SensorBridge 1.x would share the MQTT connection and keep knocking this one off.</summary>
+    private static async Task<bool> ConfirmLegacyStoppedAsync()
+    {
+        const string retry = "Retry", anyway = "Start anyway";
+        while (SingleInstance.LegacyVersionRunning())
+        {
+            var answer = await Ui.AskAsync("SensorBridge 1.x is still running",
+                "The old Python version of SensorBridge is running. Both would use the same MQTT connection and keep disconnecting each other.\n\nQuit the old version from its tray icon, then click Retry.",
+                retry, anyway, "Exit");
+            if (answer == retry) continue;
+            return answer == anyway;
+        }
+        return true;
+    }
+
+    /// <summary>Starts a fresh copy (elevated if the settings say so, through the autostart task when possible) and quits this one.</summary>
+    public async Task RestartAsync()
+    {
+        var args = Environment.GetCommandLineArgs().Skip(1);
+        var started = !Native.IsElevated && SettingsStore.Peek().General.RunAsAdministrator
+            ? Elevation.TryRelaunchElevated(args)
+            : Elevation.Relaunch(args);
+        if (started) await QuitAsync();
+        else _log?.LogWarning("Restart failed: {Error}", Elevation.LastError);
+    }
+#else
     /// <summary>Starts a fresh copy and quits this one.</summary>
     public async Task RestartAsync()
     {
@@ -144,6 +187,7 @@ public partial class App : Application
         }
         await QuitAsync();
     }
+#endif
 
     private ServiceProvider ConfigureServices()
     {

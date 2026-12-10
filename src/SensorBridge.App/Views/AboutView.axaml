@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.AboutView">
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:svc="using:SensorBridge.App.Services" x:Class="SensorBridge.App.Views.AboutView">
     <ScrollViewer>
         <StackPanel Margin="28,20,28,28" MaxWidth="820" HorizontalAlignment="Left" Spacing="10">
             <TextBlock Text="About" Classes="title" />
@@ -7,7 +7,7 @@
                     <Image Source="avares://SensorBridge/Assets/icon.png" Width="56" Height="56" />
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock FontSize="20" FontWeight="SemiBold" Text="{Binding Version, StringFormat='SensorBridge {0}'}" />
-                        <TextBlock Classes="caption" Text="Linux PC sensors and controls for Home Assistant over MQTT." />
+                        <TextBlock Classes="caption" Text="PC sensors and controls for Home Assistant over MQTT." />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -26,8 +26,8 @@
             <Border Classes="card">
                 <StackPanel>
                     <TextBlock Text="This PC" Classes="card" />
-                    <TextBlock Text="{Binding AutostartEnabled, Converter={StaticResource BoolToText}, ConverterParameter='Starts at sign-in.|Does not start at sign-in (Settings → General).'}" />
-                    <TextBlock Classes="caption" Text="The startup service starts a different copy of SensorBridge. Turn on 'Start at sign-in' in Settings → General to replace it."
+                    <TextBlock Text="{Binding AutostartEnabled, Converter={StaticResource BoolToText}, ConverterParameter='Starts when you sign in.|Does not start when you sign in (Settings → General).'}" />
+                    <TextBlock Classes="caption" Text="{x:Static svc:AutostartService.ElsewhereText}"
                                IsVisible="{Binding AutostartPointsElsewhere}" />
                 </StackPanel>
             </Border>

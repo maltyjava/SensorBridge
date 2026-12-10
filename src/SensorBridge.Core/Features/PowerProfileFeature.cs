@@ -7,7 +7,8 @@ using SensorBridge.Core.Settings;
 namespace SensorBridge.Core.Features;
 
 /// <summary>
-/// The desktop's power mode (power-profiles-daemon), which also sets the laptop firmware's platform profile. On HP
+/// The power mode: power-profiles-daemon on Linux (which also sets the laptop firmware's platform profile), Windows 11's
+/// power mode on Windows. On HP
 /// OMEN laptops it also sets the GPU power with each mode (or keeps a chosen one), and on Intel CPUs it can hold the
 /// CPU package power limits.
 /// </summary>
@@ -26,7 +27,9 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
 
     public override string Id => "powerprofile";
     public override string DisplayName => "Power mode";
-    public override string Description => "Performance, balanced or power saver, through power-profiles-daemon. Also GPU power on HP OMEN laptops, and a CPU power limit (PL1/PL2) on Intel CPUs.";
+    public override string Description => OperatingSystem.IsWindows()
+        ? "Windows 11 power mode: best performance, balanced or best power efficiency. Also GPU power on HP OMEN laptops (through OmenMon)."
+        : "Performance, balanced or power saver, through power-profiles-daemon. Also GPU power on HP OMEN laptops, and a CPU power limit (PL1/PL2) on Intel CPUs.";
     public override string Icon => "Flash24";
 
     [ObservableProperty] public partial string CurrentProfile { get; private set; } = "unknown";
@@ -53,6 +56,12 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
     protected override Task OnStartAsync(CancellationToken ct)
     {
         ProfileNames = Settings.Profiles.Select(p => p.Name).ToList();
+#if WINDOWS
+        OmenGpu.ConfiguredPath = Settings.OmenMonPath;
+        OmenGpu.RememberedPath = Context.Runtime.Read(r => r.OmenMonPath);
+        OmenGpu.Found -= RememberOmenMon;
+        OmenGpu.Found += RememberOmenMon;
+#endif
         HasGpuPower = OmenGpu.IsSupported();
         HasCpuLimit = CpuPowerLimit.Domains().Count > 0;
         _gpuAppliedFor = null;
@@ -69,6 +78,10 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
         RestoreCpuLimits();
         return Task.CompletedTask;
     }
+
+#if WINDOWS
+    private void RememberOmenMon(string path) => Context.Runtime.Update(r => r.OmenMonPath = path);
+#endif
 
     /// <summary>The firmware may reset GPU power while asleep, so it's set again on the next poll.</summary>
     private void OnResumed() => _gpuAppliedFor = null;
@@ -121,7 +134,7 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
         }
         ApplyCpuLimits();
 
-        if (current is null) SetStatus(FeatureState.Warning, "power-profiles-daemon isn't running.");
+        if (current is null) SetStatus(FeatureState.Warning, PowerProfiles.Unavailable);
         else if ((_gpuProblem ?? _cpuProblem) is { } problem) SetStatus(FeatureState.Warning, problem);
         else if (State == FeatureState.Warning) SetStatus(FeatureState.Running, "");
     }

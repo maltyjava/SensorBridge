@@ -1,0 +1,9 @@
+<Project>
+  <!-- Per-platform source files: Foo.Windows.cs only in the Windows build, Foo.Linux.cs only in the Linux one. -->
+  <ItemGroup Condition="'$(IsWindowsBuild)' == 'true'">
+    <Compile Remove="**/*.Linux.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IsWindowsBuild)' != 'true'">
+    <Compile Remove="**/*.Windows.cs" />
+  </ItemGroup>
+</Project>

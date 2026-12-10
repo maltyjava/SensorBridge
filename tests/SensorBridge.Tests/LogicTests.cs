@@ -235,7 +235,7 @@ public class SettingsTests
         s.Mqtt.Password = "hunter2";
         var json = System.Text.Json.JsonSerializer.Serialize(s, Json.Options);
         Assert.DoesNotContain("hunter2", json);
-        Assert.Contains("aes:", json);
+        Assert.Contains(OperatingSystem.IsWindows() ? "dpapi:" : "aes:", json);
         Assert.Equal("hunter2", Json.Clone(s).Mqtt.Password);
     }
 

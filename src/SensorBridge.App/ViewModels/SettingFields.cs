@@ -37,7 +37,7 @@ public abstract class SettingField : ObservableObject
         Target = target;
         Property = property;
         Label = attribute.Label;
-        Description = attribute.Description;
+        Description = attribute.DescriptionHere;
     }
 
     protected object Target { get; }
@@ -113,7 +113,7 @@ public sealed class ChoiceField : SettingField
 
     /// <summary>Enums only allow listed values (shown with readable labels); other choices also accept free text.</summary>
     public bool IsEnum { get; }
-    public IReadOnlyList<string> Options => IsEnum ? Enum.GetValues(Property.PropertyType).Cast<Enum>().Select(EnumLabels.Label).ToList() : _options();
+    public IReadOnlyList<string> Options => IsEnum ? EnumLabels.Values(Property.PropertyType).Select(EnumLabels.Label).ToList() : _options();
     public override object? Value => Read();
 
     public string Selected
@@ -123,13 +123,17 @@ public sealed class ChoiceField : SettingField
         {
             if (value is null || value == Selected) return;
             if (!IsEnum) Write(value);
-            else if (Enum.GetValues(Property.PropertyType).Cast<Enum>().FirstOrDefault(v => EnumLabels.Label(v) == value) is { } parsed) Write(parsed);
+            else if (EnumLabels.Values(Property.PropertyType).FirstOrDefault(v => EnumLabels.Label(v) == value) is { } parsed) Write(parsed);
         }
     }
 }
 
 public static partial class EnumLabels
 {
+    /// <summary>The values that mean something on this system.</summary>
+    public static IEnumerable<Enum> Values(Type type) =>
+        Enum.GetValues(type).Cast<Enum>().Where(v => OnlyOnAttribute.Shows(type.GetField(v.ToString())));
+
     /// <summary>The value's [Description], or its name split into words ("RestoreLast" → "Restore last").</summary>
     public static string Label(Enum value)
     {
@@ -227,7 +231,7 @@ public static class SettingFieldFactory
         var fields = new List<SettingField>();
         var props = section.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Select(p => (Property: p, Attribute: p.GetCustomAttribute<SettingAttribute>()))
-            .Where(x => x.Attribute is not null && x.Property.CanRead && x.Property.CanWrite)
+            .Where(x => x.Attribute is not null && x.Property.CanRead && x.Property.CanWrite && OnlyOnAttribute.Shows(x.Property))
             .OrderBy(x => x.Attribute!.Order);
 
         foreach (var (p, a) in props)

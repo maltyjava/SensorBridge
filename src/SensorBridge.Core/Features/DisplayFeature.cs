@@ -313,7 +313,9 @@ public sealed partial class DisplayFeature(
         {
             var monitors = displays.GetMonitors();
             var targets = wanted.Select(w =>
-                    monitors.FirstOrDefault(m => m.Matches(w.MonitorId))
+                    // Windows also lists monitors it remembers but that aren't connected now.
+                    monitors.FirstOrDefault(m => m.Matches(w.MonitorId) && m.IsAvailable)
+                    ?? monitors.FirstOrDefault(m => m.Matches(w.MonitorId))
                     ?? throw new DisplayException($"No connected monitor matches '{w.MonitorId}' ({w.Name})."))
                 .ToList();
             displays.SetActive(targets);

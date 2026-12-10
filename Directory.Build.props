@@ -1,6 +1,12 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- One codebase, two builds: net10.0 is the Linux one, the -windows one is the Windows one. Files ending in
+         .Windows.cs or .Linux.cs only go into their own build (see Directory.Build.targets). -->
+    <TargetFrameworks>net10.0;net10.0-windows10.0.19041.0</TargetFrameworks>
+    <!-- The Windows build can be compiled (and its tests run) on Linux too. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- Each target framework is built separately with TargetFramework set, so this is known before the projects. -->
+    <IsWindowsBuild>$(TargetFramework.Contains('-windows'))</IsWindowsBuild>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>

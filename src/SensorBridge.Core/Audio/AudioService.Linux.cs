@@ -6,8 +6,6 @@ using SensorBridge.Core.Platform;
 
 namespace SensorBridge.Core.Audio;
 
-public sealed record AudioDevice(string Id, string Name, bool IsActive);
-
 /// <summary>Playback devices, default output, volume and mute through pactl (PipeWire or PulseAudio).</summary>
 public sealed partial class AudioService(ILogger<AudioService> log) : IDisposable
 {

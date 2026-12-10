@@ -148,7 +148,7 @@ public sealed class TrayMenu : IDisposable
         }
 
         items.Add(new NativeMenuItemSeparator());
-        items.Add(Item("Start at sign-in", _autostart.IsEnabled, () => Task.Run(() =>
+        items.Add(Item(AutostartService.Label, _autostart.IsEnabled, () => Task.Run(() =>
         {
             var ok = _autostart.IsEnabled ? _autostart.Disable() : _autostart.Enable();
             if (!ok) Notify("Autostart", "The startup service couldn't be changed.");

@@ -1,0 +1,101 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using SensorBridge.Core.Platform;
+using SensorBridge.Core.Settings;
+
+namespace SensorBridge.Tests;
+
+public class WindowsSecretTests
+{
+    [Fact]
+    public void Secrets_are_encrypted_with_dpapi()
+    {
+        var s = new AppSettings();
+        s.Mqtt.Password = "hunter2";
+        var json = JsonSerializer.Serialize(s, Json.Options);
+        Assert.DoesNotContain("hunter2", json);
+        Assert.Contains("dpapi:", json);
+        Assert.Equal("hunter2", JsonSerializer.Deserialize<AppSettings>(json, Json.Options)!.Mqtt.Password);
+    }
+
+    [Fact]
+    public void A_secret_encrypted_on_linux_has_to_be_entered_again() =>
+        Assert.Equal("", JsonSerializer.Deserialize<AppSettings>("""{ "mqtt": { "password": "aes:AAAA" } }""", Json.Options)!.Mqtt.Password);
+}
+
+public class WindowsSettingsTests
+{
+    [Fact]
+    public void Linux_settings_are_hidden_and_linux_values_mean_automatic()
+    {
+        var s = JsonSerializer.Deserialize<AppSettings>("""{ "displays": { "backend": "KScreen" } }""", Json.Options)!;
+        Assert.Equal(DisplayBackend.Auto, s.Displays.Backend);
+        Assert.False(OnlyOnAttribute.Shows(typeof(PowerProfileSettings).GetProperty(nameof(PowerProfileSettings.CpuLimitEnabled))));
+        Assert.True(OnlyOnAttribute.Shows(typeof(GeneralSettings).GetProperty(nameof(GeneralSettings.RunAsAdministrator))));
+    }
+
+    [Theory]
+    [InlineData("performance", "ded574b5")]
+    [InlineData("balanced", "00000000-0000-0000-0000-000000000000")]
+    [InlineData("power-saver", "961cc777-2547-4f9d-8174-7d86181b8a7a")]
+    public void Linux_power_profiles_map_to_windows_power_modes(string profile, string guidStart) =>
+        Assert.StartsWith(guidStart, PowerProfiles.Resolve(profile));
+}
+
+public class DisplayInteropTests
+{
+    [Fact]
+    public void Ccd_struct_sizes_match_windows()
+    {
+        var ccd = typeof(SensorBridge.Core.Displays.DisplayService).Assembly.GetType("SensorBridge.Core.Displays.Ccd")!;
+        int Size(string name) => Marshal.SizeOf(ccd.GetNestedType(name)!);
+        Assert.Equal(72, Size("DISPLAYCONFIG_PATH_INFO"));
+        Assert.Equal(64, Size("DISPLAYCONFIG_MODE_INFO"));
+        Assert.Equal(420, Size("DISPLAYCONFIG_TARGET_DEVICE_NAME"));
+    }
+}
+
+public class OmenMonGpuPowerTests
+{
+    // Captured from OmenMon 1.5.0-reborn on the bedroom PC.
+    private static string Output(string customTgp, string boost) => $"""
+        OmenMon Hardware Monitoring & Control Utility Version 1.5.0-reborn
+        BIOS (-Bios)
+        - GPU Custom Total Graphics Power (cTGP): 0x00 = 0b00000000 = 0 [{customTgp}]
+        - GPU Processing Performance AI Boost (PPAB): 0x01 = 0b00000001 = 1 [{boost}]
+        - GPU Device Power State (DState): 0x01 = 0b00000001 = 1 [D1]
+        - GPU Peak Temperature Sensor Threshold: 0x57 = 0b01010111 = 87 [C]
+        """;
+
+    [Theory]
+    [InlineData("Off", "Off", OmenMon.BasePower)]
+    [InlineData("On", "Off", OmenMon.ExtraPower)]
+    [InlineData("On", "On", OmenMon.ExtraPowerWithBoost)]
+    public void Reads_the_level_from_the_output(string customTgp, string boost, string expected)
+    {
+        Assert.True(OmenMonCli.TryParseGpuPower(Output(customTgp, boost), out var level));
+        Assert.Equal(expected, level);
+    }
+
+    [Fact]
+    public void Boost_without_custom_tgp_is_not_mistaken_for_a_level()
+    {
+        Assert.True(OmenMonCli.TryParseGpuPower(Output("Off", "On"), out var level));
+        Assert.Null(level);
+    }
+
+    [Fact]
+    public void An_error_message_is_not_read_as_a_level() =>
+        Assert.False(OmenMonCli.TryParseGpuPower("OmenMon\nBIOS (-Bios)\nExpected a GPU power preset: Max[imum] | Med[ium]|Mid[dle] | Min[imum]\n", out _));
+
+    [Theory]
+    [InlineData(OmenMon.BasePower, "Min")]
+    [InlineData(OmenMon.ExtraPower, "Med")]
+    [InlineData(OmenMon.ExtraPowerWithBoost, "Max")]
+    [InlineData("Turbo", null)]
+    public void Each_level_has_its_command(string level, string? expected) => Assert.Equal(expected, OmenMonCli.CommandValue(level));
+
+    [Fact]
+    public void A_missing_configured_path_is_not_replaced_by_another_copy() =>
+        Assert.Null(OmenMonCli.FindExecutable(@"C:\does\not\exist\OmenMon.exe", ""));
+}

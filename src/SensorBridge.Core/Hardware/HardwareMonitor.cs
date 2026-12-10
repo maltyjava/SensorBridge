@@ -6,7 +6,8 @@ using SensorBridge.Core.Settings;
 namespace SensorBridge.Core.Hardware;
 
 /// <summary>
-/// Reads the PC's sensors and publishes immutable <see cref="HardwareSnapshot"/>s. Runs while anyone holds a lease.
+/// Reads the PC's sensors (LibreHardwareMonitor on Windows, the kernel's on Linux; see the .Windows and .Linux halves)
+/// and publishes immutable <see cref="HardwareSnapshot"/>s. Runs while anyone holds a lease.
 /// CPU/GPU/memory and drives each have their own <see cref="SensorWorker"/> thread, because a drive query can stop
 /// responding for a long time. This class's own thread only combines their results.
 /// </summary>
@@ -17,7 +18,6 @@ public sealed partial class HardwareMonitor : ObservableObject, IDisposable
 
     /// <summary>How long the first snapshot waits for the slower group, so entities are announced with real drive names.</summary>
     private static readonly TimeSpan FirstReadingWait = TimeSpan.FromSeconds(10);
-
 
     private readonly SettingsStore _settings;
     private readonly ILogger<HardwareMonitor> _log;
@@ -98,6 +98,7 @@ public sealed partial class HardwareMonitor : ObservableObject, IDisposable
 
     private void StopThread()
     {
+        OnStopped();
         _cts?.Cancel();
         _wake.Set();
         _thread?.Join(TimeSpan.FromSeconds(5));
@@ -166,17 +167,8 @@ public sealed partial class HardwareMonitor : ObservableObject, IDisposable
             : workers.Select(w => w.Error).FirstOrDefault(e => e is not null) is { } error ? $"Error: {error}" : null;
 
         var devices = workers.Sum(w => w.DeviceCount);
-        Status = Problem ?? $"Monitoring {devices} devices";
+        Status = Problem ?? $"Monitoring {devices} devices{StatusNote}";
     }
-
-    private ISensorSource OpenCore()
-    {
-        var source = new CoreSource(_settings.Current.Hardware);
-        _log.LogInformation("Hardware monitor opened: {Devices}", source.Describe());
-        return source;
-    }
-
-    private ISensorSource OpenDrives() => new DriveSource(_settings.Current.Hardware, Disks);
 
     private IReadOnlyList<DiskInfo> _disks = [];
     private DateTime _disksRefreshed = DateTime.MinValue;

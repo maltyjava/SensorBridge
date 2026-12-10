@@ -38,7 +38,7 @@ public sealed class AppSettings
             foreach (var profile in PowerProfiles.Profiles)
                 profile.GpuPower = PowerProfileSettings.DefaultGpuPower(profile.Name);
         }
-        else if (SchemaVersion < 3)
+        else if (SchemaVersion < 3 && !OperatingSystem.IsWindows())
         {
             // GPU power used to be Windows only, so a blank level meant nothing. Now it's applied, so fill in the defaults.
             foreach (var profile in PowerProfiles.Profiles.Where(p => string.IsNullOrWhiteSpace(p.GpuPower)))
@@ -103,7 +103,9 @@ public enum LogVerbosity { [Description("Debug (very detailed)")] Debug, Informa
 
 public sealed class GeneralSettings
 {
-    /// <summary>Windows only; kept so a settings file can be shared. On Linux see <see cref="Platform.HardwareAccess"/>.</summary>
+    [Setting("Run as administrator", Order = 1,
+        Description = "Relaunches elevated on startup. Needed for CPU temperature/power and NVMe sensors. Uses the autostart task when available so no UAC prompt appears.")]
+    [OnlyOn(OnlyOn.Windows)]
     public bool RunAsAdministrator { get; set; } = true;
 
     [Setting("Start minimised to tray", Order = 2)]
@@ -247,7 +249,16 @@ public sealed class CustomSensor
     public string Type { get; set; } = "";
 }
 
-public enum DisplayBackend { [Description("Automatic")] Auto, [Description("KDE Plasma (kscreen-doctor)")] KScreen, [Description("wlroots compositors (wlr-randr)")] WlrRandr, [Description("X11 (xrandr)")] XRandr }
+/// <summary>Auto is for both; Native and PowerShellModule are Windows ways, the others Linux ones (see <see cref="OnlyOnAttribute"/>).</summary>
+public enum DisplayBackend
+{
+    [Description("Automatic")] Auto,
+    [Description("Windows display API only"), OnlyOn(OnlyOn.Windows)] Native,
+    [Description("DisplayConfig PowerShell module"), OnlyOn(OnlyOn.Windows)] PowerShellModule,
+    [Description("KDE Plasma (kscreen-doctor)"), OnlyOn(OnlyOn.Linux)] KScreen,
+    [Description("wlroots compositors (wlr-randr)"), OnlyOn(OnlyOn.Linux)] WlrRandr,
+    [Description("X11 (xrandr)"), OnlyOn(OnlyOn.Linux)] XRandr,
+}
 
 public sealed class DisplaySettings : FeatureSettings
 {
@@ -260,9 +271,15 @@ public sealed class DisplaySettings : FeatureSettings
     [Setting("Fallback display", Order = 3, Description = "Used instead of the laptop screen, and when a requested display isn't connected (e.g. a virtual display dongle). If it isn't connected either, any other connected display is used."), Choices(ChoiceSources.OptionalDisplays)]
     public string FallbackDisplay { get; set; } = "";
 
-    [Setting("Switching method", Order = 4, Description = "Automatic picks the tool for the desktop you are using.")]
+    [Setting("Switching method", Order = 4, Description = "Automatic picks the tool for the desktop you are using.",
+        WindowsDescription = "Auto uses the Windows display API and falls back to the DisplayConfig PowerShell module if it is installed.")]
     [JsonConverter(typeof(LenientEnumConverter<DisplayBackend>))]
-    public DisplayBackend Backend { get; set; } = DisplayBackend.Auto;
+    public DisplayBackend Backend
+    {
+        get;
+        // A method from the other system (a settings file copied across) means Automatic here.
+        set => field = OnlyOnAttribute.Shows(typeof(DisplayBackend).GetField(value.ToString())) ? value : DisplayBackend.Auto;
+    } = DisplayBackend.Auto;
 
     [Setting("Settle time after switching (seconds)", Order = 5, Min = 0, Max = 120,
         Description = "Keeps reporting the requested display while slow outputs (HDMI TVs) negotiate.")]
@@ -301,7 +318,8 @@ public enum MediaDetection { [Description("Any app making sound")] AudioLevel, [
 
 public sealed class MediaSettings : FeatureSettings
 {
-    [Setting("Detection", Order = 1, Description = "Audio level: any app producing sound. Media session: an app reporting 'playing' over MPRIS.")]
+    [Setting("Detection", Order = 1, Description = "Audio level: any app producing sound. Media session: an app reporting 'playing' over MPRIS.",
+        WindowsDescription = "Audio level: any app producing sound. Media session: an app reporting 'playing' to Windows.")]
     public MediaDetection Detection { get; set; } = MediaDetection.AudioLevel;
 
     [Setting("Audio level threshold", Order = 2, Min = 0, Max = 1)]
@@ -322,13 +340,21 @@ public sealed class IdleSettings : FeatureSettings
 
 public sealed class PowerProfileSettings : FeatureSettings
 {
-    [Setting("Power modes", Order = 1, Description = "power-profiles-daemon profiles: performance, balanced or power-saver. Windows power mode GUIDs are understood too. GPU power (HP OMEN laptops) is set with each mode while 'GPU power follows the power mode' is on.")]
-    public List<PowerProfileEntry> Profiles { get; set; } =
-    [
-        new() { Name = "Performance", Guid = "performance", GpuPower = DefaultGpuPower("Performance") },
-        new() { Name = "Balanced", Guid = "balanced", GpuPower = DefaultGpuPower("Balanced") },
-        new() { Name = "Eco", Guid = "power-saver", GpuPower = DefaultGpuPower("Eco") },
-    ];
+    [Setting("Power modes", Order = 1, Description = "power-profiles-daemon profiles: performance, balanced or power-saver. Windows power mode GUIDs are understood too. GPU power (HP OMEN laptops) is set with each mode while 'GPU power follows the power mode' is on.",
+        WindowsDescription = "Windows 11 power mode overlay GUIDs. A GUID prefix is resolved from the registry. GPU power (HP OMEN laptops, through OmenMon) is set with each mode while 'GPU power follows the power mode' is on; leave it empty to not change it.")]
+    public List<PowerProfileEntry> Profiles { get; set; } = OperatingSystem.IsWindows()
+        ?
+        [
+            new() { Name = "Performance", Guid = "ded574b5-45a0-4f42-8737-46345c09c238", GpuPower = DefaultGpuPower("Performance") },
+            new() { Name = "Balanced", Guid = "00000000-0000-0000-0000-000000000000", GpuPower = DefaultGpuPower("Balanced") },
+            new() { Name = "Eco", Guid = "961cc777-2547-4f9d-8174-7d86181b8a7a", GpuPower = DefaultGpuPower("Eco") },
+        ]
+        :
+        [
+            new() { Name = "Performance", Guid = "performance", GpuPower = DefaultGpuPower("Performance") },
+            new() { Name = "Balanced", Guid = "balanced", GpuPower = DefaultGpuPower("Balanced") },
+            new() { Name = "Eco", Guid = "power-saver", GpuPower = DefaultGpuPower("Eco") },
+        ];
 
     [Setting("Poll interval (seconds)", Order = 2, Min = 1, Max = 60)]
     public int PollIntervalSeconds { get; set; } = 5;
@@ -339,16 +365,17 @@ public sealed class PowerProfileSettings : FeatureSettings
     [Setting("GPU power", Order = 4, Description = "Used while GPU power doesn't follow the power mode. Base Power is the lowest, Extra Power raises the GPU's power limit (custom TGP), Extra Power with Boost adds Dynamic Boost on top."), Choices(ChoiceSources.GpuPowerLevels)]
     public string ManualGpuPower { get; set; } = Platform.OmenMon.ExtraPowerWithBoost;
 
+    [OnlyOn(OnlyOn.Linux)]
     [Setting("Limit CPU power", Order = 5, Description = "Intel CPUs: sets the package power limits below, and sets them again whenever the firmware changes them (HP laptops do on every power mode change). Turned off, the firmware's limits are put back.")]
     public bool CpuLimitEnabled { get; set; }
 
-    [Setting("CPU sustained limit, PL1 (W)", Order = 6, Min = 5, Max = 300)]
+    [Setting("CPU sustained limit, PL1 (W)", Order = 6, Min = 5, Max = 300), OnlyOn(OnlyOn.Linux)]
     public int CpuPl1Watts { get; set; } = 80;
 
-    [Setting("CPU boost limit, PL2 (W)", Order = 7, Min = 5, Max = 300)]
+    [Setting("CPU boost limit, PL2 (W)", Order = 7, Min = 5, Max = 300), OnlyOn(OnlyOn.Linux)]
     public int CpuPl2Watts { get; set; } = 80;
 
-    /// <summary>Windows only; kept so a settings file can be shared.</summary>
+    [Setting("OmenMon.exe path", Order = 8, Description = "Leave empty to use the copy of OmenMon that's running, or the one last seen running."), OnlyOn(OnlyOn.Windows)]
     public string OmenMonPath { get; set; } = "";
 
     internal static string DefaultGpuPower(string modeName) => modeName switch
@@ -367,11 +394,13 @@ public sealed class PowerProfileEntry
     [Setting("GPU power"), Choices(ChoiceSources.GpuPowerLevels)] public string GpuPower { get; set; } = "";
 }
 
-public enum SleepMethod { Native, LegacyRundll32 }
+public enum SleepMethod { [Description("Sleep (SetSuspendState)")] Native, [Description("Legacy rundll32 (as in 1.x)")] LegacyRundll32 }
 
 public sealed class PcPowerSettings : FeatureSettings
 {
-    /// <summary>Windows only; kept so a settings file can be shared.</summary>
+    [Setting("Sleep method", Order = 1,
+        Description = "Native calls SetSuspendState directly. LegacyRundll32 matches SensorBridge 1.x, which hibernates instead of sleeping when hibernation is enabled.")]
+    [OnlyOn(OnlyOn.Windows)]
     public SleepMethod SleepMethod { get; set; } = SleepMethod.Native;
 
     [Setting("Restart delay (seconds)", Order = 2, Min = 0, Max = 600)]
@@ -390,7 +419,8 @@ public sealed class PcPowerSettings : FeatureSettings
 
 public sealed class StreamingSettings : FeatureSettings
 {
-    [Setting("Streaming processes", Order = 1, Description = "Streaming is also Active while any of these processes run (one per line).")]
+    [Setting("Streaming processes", Order = 1, Description = "Streaming is also Active while any of these processes run (one per line).",
+        WindowsDescription = "Streaming is also Active while any of these processes run (one per line, without .exe).")]
     public List<string> ProcessNames { get; set; } = ["sunshine_wgc_capture"];
 
     [Setting("Sunshine video port", Order = 1, Min = 0, Max = 65535, Description = "Sunshine only uses this UDP port while someone is streaming (its base port + 9). 0 = don't check.")]
@@ -425,7 +455,8 @@ public sealed class SqmSettings : FeatureSettings
 {
     public SqmSettings() => Enabled = false;
 
-    [Setting("SSH host", Order = 1, Description = "Host or alias from ~/.ssh/config. Key-based login is required.")]
+    [Setting("SSH host", Order = 1, Description = "Host or alias from ~/.ssh/config. Key-based login is required.",
+        WindowsDescription = "Host or alias from %USERPROFILE%\\.ssh\\config. Key-based login is required.")]
     public string SshHost { get; set; } = "router";
 
     [Setting("Status command", Order = 2)]

@@ -7,23 +7,6 @@ using SensorBridge.Core.Settings;
 
 namespace SensorBridge.Core.Displays;
 
-public sealed class DisplayException(string message) : Exception(message);
-
-/// <summary>A connected monitor. Key is its connector (e.g. "DP-3").</summary>
-public sealed record MonitorInfo(
-    string Key,
-    string MonitorId,
-    string FriendlyName,
-    string DevicePath,
-    bool IsActive,
-    bool IsAvailable)
-{
-    public bool Matches(string fragment) =>
-        !string.IsNullOrWhiteSpace(fragment) &&
-        (MonitorId.Equals(fragment.Trim(), StringComparison.OrdinalIgnoreCase)
-         || DevicePath.Contains(fragment.Trim(), StringComparison.OrdinalIgnoreCase));
-}
-
 /// <summary>An output as reported by kscreen-doctor, wlr-randr or xrandr.</summary>
 internal sealed record Output(string Name, bool Connected, bool Enabled);
 

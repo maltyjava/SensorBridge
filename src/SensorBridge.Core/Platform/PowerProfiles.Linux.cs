@@ -6,6 +6,8 @@ public static class PowerProfiles
     private const string Service = "net.hadess.PowerProfiles";
     private static readonly string[] Target = [Service, "/net/hadess/PowerProfiles", Service, "ActiveProfile"];
 
+    public const string Unavailable = "power-profiles-daemon isn't running.";
+
     public static async Task<string?> GetAsync()
     {
         var result = await Shell.RunAsync("busctl", ["get-property", .. Target]);

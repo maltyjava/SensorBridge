@@ -55,7 +55,7 @@ public sealed class PcPowerFeature(FeatureContext context) : FeatureBase<PcPower
         Log.LogInformation(hibernate ? "Hibernating" : "Sleeping");
         try
         {
-            await Native.SuspendAsync(hibernate);
+            await Native.SuspendAsync(hibernate, Settings.SleepMethod == SleepMethod.LegacyRundll32);
         }
         catch (Exception ex)
         {
@@ -69,7 +69,8 @@ public sealed class PcPowerFeature(FeatureContext context) : FeatureBase<PcPower
         try
         {
             await Native.ScheduleShutdownAsync(restart, delay);
-            Native.Notify("SensorBridge", $"{(restart ? "Restarting" : "Shutting down")} in {delay} seconds");
+            // Windows' shutdown.exe shows its own warning.
+            if (!OperatingSystem.IsWindows()) Native.Notify("SensorBridge", $"{(restart ? "Restarting" : "Shutting down")} in {delay} seconds");
         }
         catch
         {

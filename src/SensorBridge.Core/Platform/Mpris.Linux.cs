@@ -2,8 +2,6 @@ using System.Text.Json;
 
 namespace SensorBridge.Core.Platform;
 
-public sealed record MediaInfo(string? Title, string? Artist, string? Album, string? App, string Status);
-
 /// <summary>Media players on the session bus (MPRIS).</summary>
 public static class Mpris
 {

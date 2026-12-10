@@ -3,9 +3,6 @@ using SensorBridge.Core.Platform;
 
 namespace SensorBridge.Core.Hardware;
 
-/// <summary>Key matches the hwmon sensors' drive, e.g. "/nvme/0".</summary>
-public sealed record DiskInfo(string Key, string Model, double? FreeGb);
-
 /// <summary>Free space per physical disk: the sum of its mounted file systems, each counted once.</summary>
 public static class DiskSpace
 {

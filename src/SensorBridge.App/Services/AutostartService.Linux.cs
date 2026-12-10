@@ -7,6 +7,10 @@ public sealed class AutostartService
 {
     private const string Unit = "sensorbridge.service";
 
+    public const string Label = "Start at sign-in";
+    public const string Explanation = "Installs a systemd user service that starts SensorBridge with your desktop session.";
+    public const string ElsewhereText = "The startup service starts a different copy of SensorBridge. Turn on 'Start at sign-in' to replace it.";
+
     private static string UnitFile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "systemd/user", Unit);
 

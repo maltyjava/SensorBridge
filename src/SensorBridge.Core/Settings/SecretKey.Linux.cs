@@ -8,6 +8,12 @@ namespace SensorBridge.Core.Settings;
 /// </summary>
 internal static class SecretKey
 {
+    /// <summary>How secrets encrypted here start in settings.json.</summary>
+    public const string Prefix = "aes:";
+
+    /// <summary>Encrypted by Windows; only that Windows user can read it, so here the secret has to be re-entered.</summary>
+    public const string OtherSystemPrefix = "dpapi:";
+
     private static readonly object Gate = new();
     private const int NonceSize = 12, TagSize = 16;
 

@@ -8,8 +8,9 @@ using SensorBridge.Core.Settings;
 namespace SensorBridge.App.ViewModels;
 
 /// <summary>
-/// Gets access to the hardware only root can use by default (CPU power and its limits, the cooler, GPU power). Shown as a banner on the
-/// dashboard and, once per launch while it's missing, as a prompt at startup.
+/// Gets access to the hardware only the administrator can use by default: on Linux CPU power and its limits, the cooler
+/// and GPU power (udev rules and a helper); on Windows CPU temperature and power (the PawnIO driver, which then needs a
+/// restart). Shown as a banner on the dashboard and, once per launch while it's missing, as a prompt at startup.
 /// </summary>
 public sealed partial class HardwareAccessViewModel(SettingsStore settings, RuntimeStateStore state, HardwareMonitor monitor, ILogger<HardwareAccessViewModel> log) : ObservableObject
 {
@@ -22,9 +23,16 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
 
     public bool PromptDismissed => state.Read(s => s.HardwareAccessPromptDismissed);
     public bool ShowBanner => NeedsCpuPower || NeedsCooler || NeedsGpuPower || NeedsCpuLimit;
-    public string Title => "SensorBridge needs access to some hardware";
+    public string Title => HardwareAccess.NeedsRestart ? "Restart SensorBridge to use PawnIO"
+        : OperatingSystem.IsWindows() ? "CPU temperature needs the PawnIO driver"
+        : "SensorBridge needs access to some hardware";
 
-    public string Message => Error ?? (Needed.Count == 0 ? "" : $"{Capitalized(Join(Needed))} {(Needed.Count == 1 ? "is" : "are")} only available to the administrator by default.");
+    /// <summary>The banner's button.</summary>
+    public string GrantLabel => HardwareAccess.NeedsRestart ? "Restart" : OperatingSystem.IsWindows() ? "Install PawnIO" : "Grant access";
+
+    public string Message => Error ?? (HardwareAccess.NeedsRestart ? "PawnIO was installed after SensorBridge started. CPU sensors work after a restart."
+        : OperatingSystem.IsWindows() && NeedsCpuPower ? "CPU temperature and power (and the cooler's fan curves) are read through PawnIO, a free signed driver installed separately."
+        : Needed.Count == 0 ? "" : $"{Capitalized(Join(Needed))} {(Needed.Count == 1 ? "is" : "are")} only available to the administrator by default.");
 
     private List<string> Needed =>
     [
@@ -57,6 +65,8 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
             NeedsGpuPower = gpu;
             OnPropertyChanged(nameof(ShowBanner));
             OnPropertyChanged(nameof(Message));
+            OnPropertyChanged(nameof(Title));
+            OnPropertyChanged(nameof(GrantLabel));
         });
     }
 
@@ -66,19 +76,31 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
     /// <summary>Asks at startup, unless the user said not to.</summary>
     public async Task PromptAtStartupAsync()
     {
-        const string grant = "Grant access", never = "Don't ask again";
+        var grant = GrantLabel;
+        const string never = "Don't ask again";
         if (!ShowBanner || PromptDismissed) return;
-        var answer = await Ui.AskAsync(Title,
-            Message + "\n\nGrant your user access now? You'll be asked for the administrator password once. This installs /etc/udev/rules.d/70-sensorbridge.rules"
-                + (OmenGpu.IsSupported() ? $", and for GPU power {OmenGpu.HelperPath} with a polkit rule that lets you run it, plus the acpi_call kernel module if it's missing (this can take a minute)." : "."),
-            grant, never, "Not now");
+        var answer = await Ui.AskAsync(Title, Message + "\n\n" + PromptDetail, grant, never, "Not now");
         if (answer == grant) await GrantAsync();
         else if (answer == never) state.Update(s => s.HardwareAccessPromptDismissed = true);
     }
 
+#if WINDOWS
+    private static string PromptDetail => HardwareAccess.NeedsRestart ? "Restart SensorBridge now?"
+        : "Install it now? Windows will ask for administrator rights, then SensorBridge restarts.";
+#else
+    private static string PromptDetail =>
+        "Grant your user access now? You'll be asked for the administrator password once. This installs /etc/udev/rules.d/70-sensorbridge.rules"
+        + (OmenGpu.IsSupported() ? $", and for GPU power {OmenGpu.HelperPath} with a polkit rule that lets you run it, plus the acpi_call kernel module if it's missing (this can take a minute)." : ".");
+#endif
+
     [RelayCommand(CanExecute = nameof(CanGrant))]
     private async Task GrantAsync()
     {
+        if (HardwareAccess.NeedsRestart)
+        {
+            await App.Current.RestartAsync();
+            return;
+        }
         IsBusy = true;
         try
         {
@@ -87,7 +109,9 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
             if (Error is null) log.LogInformation("Hardware access granted");
             else log.LogWarning("Hardware access: {Error}", Error);
             await RecheckAsync();
-            if (Error is null) monitor.RequestReopen();
+            // Windows: LibreHardwareMonitor only picks PawnIO up in a new process.
+            if (Error is null && HardwareAccess.NeedsRestart) await App.Current.RestartAsync();
+            else if (Error is null) monitor.RequestReopen();
         }
         finally
         {
