@@ -14,7 +14,9 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
     /// <summary>Home Assistant's sensors show "unknown" for this payload.</summary>
     private const string UnknownState = "None";
 
-    private const string NoCpuPower = "CPU power can't be read yet: use Grant access on the Dashboard.";
+    private static readonly string NoCpuPower = OperatingSystem.IsWindows()
+        ? "CPU temperature and power can't be read yet: install PawnIO from the Dashboard."
+        : "CPU power can't be read yet: use Grant access on the Dashboard.";
 
     /// <summary>Long enough to ride out the sensor library re-opening after sleep.</summary>
     private static readonly TimeSpan MissingGrace = TimeSpan.FromSeconds(15);
@@ -30,7 +32,9 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
 
     public override string Id => "hardware";
     public override string DisplayName => "Hardware sensors";
-    public override string Description => "CPU, GPU, iGPU, memory and NVMe sensors from the kernel and the NVIDIA driver.";
+    public override string Description => OperatingSystem.IsWindows()
+        ? "CPU, GPU, iGPU, memory and NVMe sensors through LibreHardwareMonitor."
+        : "CPU, GPU, iGPU, memory and NVMe sensors from the kernel and the NVIDIA driver.";
     public override string Icon => "DeveloperBoard24";
 
     public HardwareMonitor Monitor => monitor;

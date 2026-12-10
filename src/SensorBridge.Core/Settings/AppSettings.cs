@@ -272,7 +272,7 @@ public sealed class DisplaySettings : FeatureSettings
     public string FallbackDisplay { get; set; } = "";
 
     [Setting("Switching method", Order = 4, Description = "Automatic picks the tool for the desktop you are using.",
-        WindowsDescription = "Auto uses the Windows display API and falls back to the DisplayConfig PowerShell module if it is installed.")]
+        WindowsDescription = "Automatic uses the Windows display API and falls back to the DisplayConfig PowerShell module if it is installed.")]
     [JsonConverter(typeof(LenientEnumConverter<DisplayBackend>))]
     public DisplayBackend Backend
     {
@@ -399,7 +399,7 @@ public enum SleepMethod { [Description("Sleep (SetSuspendState)")] Native, [Desc
 public sealed class PcPowerSettings : FeatureSettings
 {
     [Setting("Sleep method", Order = 1,
-        Description = "Native calls SetSuspendState directly. LegacyRundll32 matches SensorBridge 1.x, which hibernates instead of sleeping when hibernation is enabled.")]
+        Description = "Sleep calls SetSuspendState directly. Legacy rundll32 matches SensorBridge 1.x, which hibernates instead of sleeping when hibernation is enabled.")]
     [OnlyOn(OnlyOn.Windows)]
     public SleepMethod SleepMethod { get; set; } = SleepMethod.Native;
 
