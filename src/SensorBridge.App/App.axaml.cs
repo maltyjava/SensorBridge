@@ -125,6 +125,10 @@ public partial class App : Application
         updates.RestartRequested += StopServicesAsync;
         updates.Start();
 
+        // The pages keep sensor graphs and min/avg/max, so create them now: they then cover the whole time
+        // SensorBridge runs, not just from when the window is first opened.
+        _services.GetRequiredService<MainViewModel>();
+
         var host = _services.GetRequiredService<FeatureHost>();
         _ = Task.Run(host.StartAsync);
 

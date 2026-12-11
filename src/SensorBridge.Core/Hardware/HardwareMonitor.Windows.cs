@@ -79,11 +79,13 @@ public sealed partial class HardwareMonitor
         return result;
     }
 
-    private static void Collect(IHardware hw, List<SensorReading> readings, HashSet<string> seenIds, List<(string Id, string Name)> storage)
+    private static void Collect(IHardware hw, List<SensorReading> readings, HashSet<string> seenIds, List<(string Id, string Name)> storage, bool nvidiaAsleep = false)
     {
         var type = hw.HardwareType.ToString();
         var hwId = hw.Identifier.ToString();
         if (hw.HardwareType == HardwareType.Storage) storage.Add((hwId, hw.Name));
+        var asleep = nvidiaAsleep && hw.HardwareType == HardwareType.GpuNvidia;
+        var memoryTotal = asleep ? hw.Sensors.FirstOrDefault(x => x.Name.Contains("Memory Total", StringComparison.OrdinalIgnoreCase))?.Value : null;
 
         foreach (var sensor in hw.Sensors)
         {
@@ -94,11 +96,15 @@ public sealed partial class HardwareMonitor
                 id = $"{id}#{sensor.Name}";
                 seenIds.Add(id);
             }
-            readings.Add(new SensorReading(id, hwId, hw.Name, type, sensor.Name, sensor.SensorType.ToString(), sensor.Value));
+            var value = asleep
+                ? (float?)DgpuPolling.Asleep(sensor.Name, sensor.SensorType.ToString(), sensor.Value, memoryTotal)
+                : sensor.Value;
+            if (asleep && value is null && sensor.SensorType is SensorType.Temperature or SensorType.Control or SensorType.Fan) continue;
+            readings.Add(new SensorReading(id, hwId, hw.Name, type, sensor.Name, sensor.SensorType.ToString(), value));
         }
 
         foreach (var sub in hw.SubHardware)
-            Collect(sub, readings, seenIds, storage);
+            Collect(sub, readings, seenIds, storage, nvidiaAsleep);
     }
 
     private sealed class ComputerSource(
@@ -107,17 +113,30 @@ public sealed partial class HardwareMonitor
         Action close) : ISensorSource
     {
         private readonly UpdateVisitor _visitor = new();
+        private readonly DgpuPolling _dgpu = new();
 
         public int DeviceCount => computer.Hardware.Count;
 
         public SensorBatch Read()
         {
+            // Reading an NVIDIA GPU through its driver wakes it, and frequent reads keep an idle one awake
+            // (see DgpuPolling), so a laptop's GPU is left alone while Windows has it powered down.
+            var hasNvidia = computer.Hardware.Any(h => h.HardwareType == HardwareType.GpuNvidia);
+            var asleep = hasNvidia && DgpuPower.NvidiaAsleep();
+            if (asleep) _dgpu.Slept();
+            var now = DateTime.UtcNow;
+            var readNvidia = _dgpu.ShouldRead(asleep, now);
+            _visitor.SkipNvidia = !readNvidia;
             computer.Accept(_visitor);
+            if (hasNvidia && readNvidia)
+                _dgpu.Read(now, computer.Hardware.Where(h => h.HardwareType == HardwareType.GpuNvidia).SelectMany(h => h.Sensors)
+                    .Where(x => x.SensorType == SensorType.Load && x.Name == "GPU Core").Select(x => (double?)x.Value).DefaultIfEmpty().Max());
+
             var readings = new List<SensorReading>();
             var seenIds = new HashSet<string>();
             var storage = new List<(string Id, string Name)>();
             foreach (var hw in computer.Hardware)
-                Collect(hw, readings, seenIds, storage);
+                Collect(hw, readings, seenIds, storage, asleep);
             return new SensorBatch(readings, driveSpaces(storage));
         }
 
@@ -126,10 +145,14 @@ public sealed partial class HardwareMonitor
 
     private sealed class UpdateVisitor : IVisitor
     {
+        /// <summary>Leave NVIDIA GPUs alone this time; their sensors keep the last values.</summary>
+        public bool SkipNvidia { get; set; }
+
         public void VisitComputer(IComputer computer) => computer.Traverse(this);
 
         public void VisitHardware(IHardware hardware)
         {
+            if (SkipNvidia && hardware.HardwareType == HardwareType.GpuNvidia) return;
             hardware.Update();
             foreach (var sub in hardware.SubHardware) sub.Accept(this);
         }

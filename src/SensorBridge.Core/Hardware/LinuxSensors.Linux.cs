@@ -13,7 +13,9 @@ internal sealed class CoreSource : ISensorSource
     private readonly HardwareSettings _cfg;
     private readonly string _root;
     private readonly bool _nvml;
-    private readonly IReadOnlyList<(IntPtr Device, string Name)> _nvidia;
+    private readonly DgpuPolling _dgpu = new();
+    /// <summary>The last NVML readings per GPU, reused between reads (see <see cref="DgpuPolling"/>).</summary>
+    private IReadOnlyList<(string Name, IReadOnlyList<(string Name, string Type, double Value)> Values)> _nvidia = [];
     private readonly Dictionary<string, (double Value, long At)> _counters = [];
     private readonly Dictionary<string, (long Idle, long Total)> _cpuTimes = [];
     private readonly Dictionary<string, DrmClients> _drmClients = [];
@@ -27,8 +29,9 @@ internal sealed class CoreSource : ISensorSource
         var info = Sys.Lines(Path.Combine(root, "proc/cpuinfo"));
         _cpuName = Field(info, "model name") ?? "CPU";
         _cpuId = (Field(info, "vendor_id") ?? "").Contains("AMD") ? "/amdcpu/0" : "/intelcpu/0";
-        _nvml = cfg.Gpu && root == "/" && Nvml.Init();
-        _nvidia = _nvml ? Nvml.Devices() : [];
+        // NVML is only opened for each read, and only while the GPU is awake: opening it wakes the GPU, and an open
+        // handle stops it from going to sleep.
+        _nvml = cfg.Gpu && root == "/" && Nvml.IsInstalled;
     }
 
     private static string? Field(IEnumerable<string> lines, string name) =>
@@ -118,9 +121,7 @@ internal sealed class CoreSource : ISensorSource
 
     private void ReadGpu(List<SensorReading> r)
     {
-        for (var i = 0; i < _nvidia.Count; i++)
-            foreach (var (name, type, value) in Nvml.Read(_nvidia[i].Device))
-                Add(r, $"/gpu-nvidia/{i}", _nvidia[i].Name, "GpuNvidia", name, type, value);
+        ReadNvidia(r);
 
         foreach (var card in Sys.Dirs(P("sys/class/drm")).Where(d => Path.GetFileName(d) is var n && n.StartsWith("card") && !n.Contains('-')))
         {
@@ -235,10 +236,57 @@ internal sealed class CoreSource : ISensorSource
         return delta < 0 ? null : delta / seconds;
     }
 
-    public void Dispose()
+    /// <summary>
+    /// NVIDIA GPUs through NVML, without keeping a laptop's GPU awake: while the kernel has it powered down it isn't
+    /// touched and reads as idle, and while it's idle it's only read now and then.
+    /// </summary>
+    private void ReadNvidia(List<SensorReading> r)
     {
-        if (_nvml) Nvml.Shutdown();
+        if (!_nvml) return;
+        var now = DateTime.UtcNow;
+        var asleep = NvidiaAsleep();
+        if (asleep) _dgpu.Slept();
+        if (_dgpu.ShouldRead(asleep, now) && Nvml.Init())
+        {
+            try { _nvidia = Nvml.Devices().Select(d => (d.Name, (IReadOnlyList<(string, string, double)>)Nvml.Read(d.Device).ToList())).ToList(); }
+            finally { Nvml.Shutdown(); }
+            _dgpu.Read(now, _nvidia.SelectMany(g => g.Values).Where(v => v is ("GPU Core", "Load", _)).Select(v => (double?)v.Value).DefaultIfEmpty().Max());
+        }
+        if (asleep && _nvidia.Count == 0) _nvidia = SleepingGpus();
+        for (var i = 0; i < _nvidia.Count; i++)
+            foreach (var (name, type, value) in asleep ? Asleep(_nvidia[i].Values) : _nvidia[i].Values)
+                Add(r, $"/gpu-nvidia/{i}", _nvidia[i].Name, "GpuNvidia", name, type, value);
     }
+
+    /// <summary>
+    /// GPUs that have been asleep since SensorBridge started, named from the driver's own information file (which
+    /// doesn't wake them), with the sensors an awake GPU reports.
+    /// </summary>
+    private IReadOnlyList<(string Name, IReadOnlyList<(string Name, string Type, double Value)> Values)> SleepingGpus() =>
+        Sys.Dirs(P("proc/driver/nvidia/gpus"))
+            .Select(d => Sys.Lines(Path.Combine(d, "information")).FirstOrDefault(l => l.StartsWith("Model:", StringComparison.Ordinal))?.Split(':', 2)[1].Trim())
+            .Where(name => !string.IsNullOrEmpty(name))
+            .Select(name => (name!, (IReadOnlyList<(string, string, double)>)
+            [
+                ("GPU Core", "Load", 0), ("GPU Memory Controller", "Load", 0), ("GPU Package", "Power", 0),
+                ("GPU Core", "Clock", 0), ("GPU Memory", "Clock", 0), ("GPU Memory Used", "SmallData", 0),
+            ]))
+            .ToList();
+
+    /// <summary>A sleeping GPU does no work and draws no power; its temperature isn't known.</summary>
+    internal static IEnumerable<(string Name, string Type, double Value)> Asleep(IReadOnlyList<(string Name, string Type, double Value)> last)
+    {
+        var total = last.FirstOrDefault(v => v.Name == "GPU Memory Total").Value;
+        foreach (var v in last)
+            if (DgpuPolling.Asleep(v.Name, v.Type, v.Value, total) is { } value) yield return v with { Value = value };
+    }
+
+    /// <summary>True when the kernel has an NVIDIA GPU powered down (runtime suspend). Reading this doesn't wake it.</summary>
+    private bool NvidiaAsleep() => Sys.Dirs(P("sys/bus/pci/devices"))
+        .Where(d => Sys.Text(Path.Combine(d, "vendor")) == "0x10de" && Sys.Text(Path.Combine(d, "class")).StartsWith("0x03", StringComparison.Ordinal))
+        .Any(d => Sys.Text(Path.Combine(d, "power/runtime_status")) is "suspended" or "suspending");
+
+    public void Dispose() { }
 }
 
 /// <summary>NVMe/SATA temperatures (hwmon) and free space per drive.</summary>

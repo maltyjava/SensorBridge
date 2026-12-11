@@ -11,6 +11,9 @@ internal static class Nvml
     [StructLayout(LayoutKind.Sequential)] public struct Utilization { public uint Gpu, Memory; }
     [StructLayout(LayoutKind.Sequential)] public struct MemoryInfo { public ulong Total, Free, Used; }
 
+    /// <summary>Whether the driver's library is installed. Unlike <see cref="Init"/>, this doesn't wake the GPU.</summary>
+    public static bool IsInstalled { get; } = NativeLibrary.TryLoad(Lib, out _);
+
     [DllImport(Lib)] private static extern int nvmlInit_v2();
     [DllImport(Lib)] private static extern int nvmlShutdown();
     [DllImport(Lib)] private static extern int nvmlDeviceGetCount_v2(out uint count);

@@ -740,3 +740,51 @@ public class SensorHistoryTests
         Assert.Equal(2, h.Since(DateTime.MinValue).Count);
     }
 }
+
+public class DgpuPollingTests
+{
+    private static readonly DateTime T0 = new(2026, 12, 11, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void A_sleeping_gpu_is_never_read()
+    {
+        var p = new DgpuPolling(TimeSpan.FromSeconds(15));
+        Assert.False(p.ShouldRead(asleep: true, T0));
+        Assert.False(p.ShouldRead(asleep: true, T0.AddHours(1)));
+    }
+
+    [Fact]
+    public void A_working_gpu_is_read_every_update_and_an_idle_one_now_and_then()
+    {
+        var p = new DgpuPolling(TimeSpan.FromSeconds(15));
+        Assert.True(p.ShouldRead(false, T0));
+        p.Read(T0, 40);
+        Assert.True(p.ShouldRead(false, T0.AddSeconds(2)));
+        p.Read(T0.AddSeconds(2), 0);
+        Assert.False(p.ShouldRead(false, T0.AddSeconds(4)));
+        Assert.False(p.ShouldRead(false, T0.AddSeconds(16)));
+        Assert.True(p.ShouldRead(false, T0.AddSeconds(17)));
+    }
+
+    [Fact]
+    public void A_gpu_that_wakes_up_is_read_straight_away()
+    {
+        var p = new DgpuPolling(TimeSpan.FromSeconds(15));
+        p.Read(T0, 0);
+        Assert.False(p.ShouldRead(true, T0.AddSeconds(5)));
+        p.Slept();
+        Assert.True(p.ShouldRead(false, T0.AddSeconds(6)));
+    }
+
+    [Theory]
+    [InlineData("GPU Core", "Temperature", 45.0, null)]
+    [InlineData("GPU Fan", "Control", 30.0, null)]
+    [InlineData("GPU Core", "Load", 12.0, 0.0)]
+    [InlineData("GPU Package", "Power", 9.5, 0.0)]
+    [InlineData("GPU Core", "Clock", 210.0, 0.0)]
+    [InlineData("GPU Memory Used", "SmallData", 700.0, 0.0)]
+    [InlineData("GPU Memory Free", "SmallData", 11000.0, 12000.0)]
+    [InlineData("GPU Memory Total", "SmallData", 12000.0, 12000.0)]
+    public void A_sleeping_gpu_reads_as_idle(string name, string type, double last, double? expected) =>
+        Assert.Equal(expected, DgpuPolling.Asleep(name, type, last, 12000));
+}
