@@ -92,6 +92,40 @@ public class SleepRestoreTests
     }
 }
 
+public class StandbyCoolingTests
+{
+    private static readonly TimeSpan InStandby = TimeSpan.FromMinutes(10);
+
+    private static StandbyAction Decide(bool isOn, double temperature, bool turnedOffHere = false, int samples = StandbyCooling.Samples) =>
+        StandbyCooling.Decide(isOn, turnedOffHere, Enumerable.Repeat(temperature, samples).ToArray(), InStandby);
+
+    [Fact]
+    public void Turns_off_once_the_pc_has_cooled_down()
+    {
+        Assert.Equal(StandbyAction.TurnOff, Decide(isOn: true, 55));
+        Assert.Equal(StandbyAction.Keep, Decide(isOn: true, 90));
+    }
+
+    [Fact]
+    public void Waits_for_enough_temperatures() =>
+        Assert.Equal(StandbyAction.Keep, Decide(isOn: true, 55, samples: StandbyCooling.Samples - 1));
+
+    [Fact]
+    public void Comes_back_on_when_hot_only_if_standby_turned_it_off()
+    {
+        Assert.Equal(StandbyAction.TurnOn, Decide(isOn: false, 90, turnedOffHere: true));
+        Assert.Equal(StandbyAction.Keep, Decide(isOn: false, 90, turnedOffHere: false));
+        Assert.Equal(StandbyAction.Keep, Decide(isOn: false, 75, turnedOffHere: true));
+    }
+
+    [Fact]
+    public void Without_temperatures_turns_off_after_a_while()
+    {
+        Assert.Equal(StandbyAction.Keep, StandbyCooling.Decide(true, false, [], TimeSpan.FromSeconds(10)));
+        Assert.Equal(StandbyAction.TurnOff, StandbyCooling.Decide(true, false, [], InStandby));
+    }
+}
+
 public class LlanoProtocolTests
 {
     [Fact]

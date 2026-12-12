@@ -5,7 +5,7 @@ PC sensors and controls for Home Assistant over MQTT, for Windows and Linux, in 
 - **Hardware sensors**: CPU, GPU, iGPU, RAM and NVMe (temperature, load, power, clocks, VRAM, free space). Any sensor it sees can be published from the Sensors page.
 - **Displays**: switch the active monitor or toggle individual outputs, with an optional audio output per display.
 - **Audio**: default playback device, volume and mute.
-- **Laptop cooler** (Llano V12 Ultra): on/off, speed and temperature-driven presets with hysteresis. Remembers its state across restarts and sleep, and turns off when the PC shuts down.
+- **Laptop cooler** (Llano V12 Ultra): on/off, speed and temperature-driven presets with hysteresis. Remembers its state across restarts and sleep, and turns off when the PC shuts down or (if you choose) sleeps, including Modern Standby.
 - **Power mode**, with GPU power on HP OMEN laptops, **PC power** (sleep, hibernate, restart, shutdown, cancel, lock), **idle detection**, **media playing** (with title/artist/app), **game streaming** (Sunshine), **away mode** and **router SQM** (OpenWrt over SSH).
 - Home Assistant discovery: entities appear automatically. Topics, entity IDs and payloads are the same on both systems and identical to SensorBridge 1.x, so a dual-boot PC can use one device ID, and existing dashboards and automations keep working.
 - Automatic updates from GitHub Releases. Each release has both the Windows and the Linux packages.

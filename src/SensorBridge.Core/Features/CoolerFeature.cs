@@ -25,6 +25,9 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     private DateTime? _lastOffAt;
     private DateTime? _lastCommandAt;
     private DateTime _resumedAt;
+    private DateTime? _standbySeen;
+    private CoolerSnapshot? _beforeStandby;
+    private readonly Queue<double> _standbyTemperatures = new();
     private int _missingTemperatureTicks;
 
     public override string Id => "cooler";
@@ -64,6 +67,9 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         Context.Power.Suspending -= OnSuspending;
         Context.Power.Resumed -= OnResumed;
         Context.Power.ShuttingDown -= OnShuttingDown;
+        Context.Power.KeepRunningInStandby(false);
+        _standbySeen = null;
+        _beforeStandby = null;
         _lease?.Dispose();
         _lease = null;
         _device?.Dispose();
@@ -198,7 +204,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
 
     // ── Background loop ───────────────────────────────────────────────────────
 
-    private Task TickAsync()
+    private async Task TickAsync()
     {
         var status = _device?.Poll();
         IsConnected = status is not null;
@@ -226,6 +232,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
 
         var temp = ReadTemperature();
         Temperature = temp;
+        await HandleStandbyAsync(temp);
         if (IsOn && Preset != Manual && Curve(Preset) is { } curve)
         {
             if (temp is null)
@@ -248,8 +255,9 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
                 }
             }
         }
+        // Without this, Windows freezes SensorBridge in standby before the PC has cooled down, with the cooler still on.
+        Context.Power.KeepRunningInStandby(Settings.TurnOffOnSleep && IsOn && IsConnected);
         PublishState();
-        return Task.CompletedTask;
     }
 
     private double? ReadTemperature()
@@ -317,9 +325,80 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         if (!_device.Send(LlanoProtocol.Off)) Log.LogWarning("Cooler OFF command failed");
     }
 
+    /// <summary>
+    /// Modern Standby: turns the cooler off once the PC has cooled down, and back on when the PC wakes. Like at
+    /// shutdown, the remembered state is left alone, so a start after a flat battery still restores it.
+    /// </summary>
+    private async Task HandleStandbyAsync(double? temperature)
+    {
+        if (Context.Power.StandbySince is not { } since)
+        {
+            if (_standbySeen is not { } began) return;
+            _standbySeen = null;
+            var before = _beforeStandby;
+            _beforeStandby = null;
+            if (before is not { } state || IsOn) return;
+            if (SleepRestore.ShouldRestore(Settings.ResumeBehavior != CoolerResume.KeepDeviceState, began, _lastCommandAt))
+            {
+                Log.LogInformation("Turning the cooler back on because the PC woke");
+                if (Settings.ResumeBehavior == CoolerResume.StartPreset) await ApplyPresetAsync(Settings.StartupPreset);
+                else await RestoreAsync(state);
+            }
+            else Remember();
+            return;
+        }
+
+        if (!Settings.TurnOffOnSleep) return;
+        if (_standbySeen != since)
+        {
+            _standbySeen = since;
+            _standbyTemperatures.Clear();
+            // Switched off just before sleeping, e.g. by a Home Assistant sleep script: turn it back on after waking.
+            if (!IsOn && SleepRestore.StateBeforeSleep(Snapshot(), _beforeLastOff, _lastOffAt, since) is { IsOn: true } before)
+                _beforeStandby = before;
+        }
+        if (_lastCommandAt > since)
+        {
+            // Someone set the cooler during standby (e.g. from Home Assistant), so leave it as they want it.
+            _beforeStandby = null;
+            return;
+        }
+
+        if (temperature is { } t) _standbyTemperatures.Enqueue(t);
+        while (_standbyTemperatures.Count > StandbyCooling.Samples) _standbyTemperatures.Dequeue();
+        switch (StandbyCooling.Decide(IsOn, _beforeStandby is not null, _standbyTemperatures, DateTime.UtcNow - since))
+        {
+            case StandbyAction.TurnOff when IsConnected:
+                if (_device?.Send(LlanoProtocol.Off) != true)
+                {
+                    Log.LogWarning("Cooler OFF command failed");
+                    break;
+                }
+                Log.LogInformation("Turned the cooler off because the PC is in standby and has cooled down");
+                _beforeStandby = Snapshot();
+                IsOn = false;
+                Speed = 0;
+                break;
+            case StandbyAction.TurnOn when IsConnected && _beforeStandby is { } before:
+                Log.LogInformation("Turning the cooler back on because the PC is getting hot in standby");
+                _beforeStandby = null;
+                await RestoreAsync(before);
+                break;
+        }
+    }
+
+    private Task RestoreAsync(CoolerSnapshot state)
+    {
+        Preset = state.Preset;
+        _lastManualSpeed = state.ManualSpeed;
+        return TurnOnAsync();
+    }
+
     private void OnSuspending()
     {
-        var now = Snapshot();
+        // Standby can turn into hibernation; what counts then is the state from before standby.
+        var now = _beforeStandby ?? Snapshot();
+        _beforeStandby = null;
         _beforeSleep = SleepRestore.StateBeforeSleep(now, _beforeLastOff, _lastOffAt, DateTime.UtcNow);
         if (_beforeSleep != now)
             Log.LogInformation("Cooler was turned off just before sleep; it will be restored to {Preset} after the PC wakes", _beforeSleep.Value.Preset);

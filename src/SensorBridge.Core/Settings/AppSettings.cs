@@ -523,7 +523,7 @@ public sealed class CoolerSettings : FeatureSettings
     [Setting("Default preset", Order = 11, Description = "Started at startup and after waking when those are set to 'Start the default preset'."), Choices(ChoiceSources.CoolerPresets)]
     public string StartupPreset { get; set; } = "Balanced";
 
-    [Setting("Turn off when the PC sleeps", Order = 12)]
+    [Setting("Turn off when the PC sleeps", Order = 12, Description = "On Windows laptops with Modern Standby, sleep begins whenever the screen goes off. The cooler then stops once the PC has cooled down, so it keeps running while something is still working.")]
     public bool TurnOffOnSleep { get; set; }
 
     [Setting("Turn off when the PC shuts down", Order = 13, Description = "Also when you sign out or restart. Laptops keep their USB ports powered when they're off, which would keep the cooler running.")]

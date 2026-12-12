@@ -7,12 +7,14 @@ namespace SensorBridge.Core.Platform;
 public sealed class PowerEvents : IDisposable
 {
     private readonly ILogger<PowerEvents> _log;
+    private readonly ModernStandby _standby;
     private int _shuttingDown;
 
     /// <summary>Create it on the UI thread: SystemEvents only delivers power notifications to a thread with a message loop.</summary>
     public PowerEvents(ILogger<PowerEvents> log)
     {
         _log = log;
+        _standby = new ModernStandby(log);
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.SessionEnding += OnSessionEnding;
@@ -25,8 +27,17 @@ public sealed class PowerEvents : IDisposable
     /// <summary>The PC is about to shut down or restart, or the user is signing out. Raised once.</summary>
     public event Action? ShuttingDown;
 
-    /// <summary>The notifications start with the constructor; this matches the Linux version.</summary>
-    public void Start() { }
+    /// <summary>The other notifications start with the constructor.</summary>
+    public void Start() => _standby.Start();
+
+    /// <summary>
+    /// When the PC went into Modern Standby, or null while it's awake. <see cref="Suspending"/> isn't raised for it,
+    /// because programs may keep working with the screen off.
+    /// </summary>
+    public DateTime? StandbySince => _standby.Since;
+
+    /// <summary>Asks Windows not to freeze SensorBridge in Modern Standby. Let go of it as soon as possible.</summary>
+    public void KeepRunningInStandby(bool on) => _standby.KeepRunning(on);
 
     public void NotifyShuttingDown()
     {
@@ -72,5 +83,6 @@ public sealed class PowerEvents : IDisposable
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.SessionEnding -= OnSessionEnding;
+        _standby.Dispose();
     }
 }

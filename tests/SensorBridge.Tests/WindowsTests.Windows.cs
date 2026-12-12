@@ -42,6 +42,45 @@ public class WindowsSettingsTests
         Assert.StartsWith(guidStart, PowerProfiles.Resolve(profile));
 }
 
+public class ModernStandbyTests
+{
+    [Fact]
+    public void Standby_lasts_from_screen_off_to_screen_on()
+    {
+        using var standby = new ModernStandby(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        Assert.Null(standby.Since);
+        standby.SetDisplay(on: false);
+        Assert.NotNull(standby.Since);
+        standby.SetDisplay(on: true);
+        Assert.Null(standby.Since);
+    }
+
+    [Fact]
+    public void The_windows_calls_work()
+    {
+        // Does nothing on PCs without Modern Standby, such as the build server.
+        var log = new WarningLog();
+        using (var standby = new ModernStandby(log))
+        {
+            standby.Start();
+            standby.KeepRunning(true);
+            standby.KeepRunning(false);
+        }
+        Assert.Empty(log.Warnings);
+    }
+
+    private sealed class WarningLog : Microsoft.Extensions.Logging.ILogger
+    {
+        public List<string> Warnings { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel level) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel level, Microsoft.Extensions.Logging.EventId id, TState state, Exception? ex, Func<TState, Exception?, string> format)
+        {
+            if (level >= Microsoft.Extensions.Logging.LogLevel.Warning) Warnings.Add(format(state, ex));
+        }
+    }
+}
+
 public class DisplayInteropTests
 {
     [Fact]

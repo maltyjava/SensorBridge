@@ -26,6 +26,10 @@ public sealed class PowerEvents : IDisposable
 
     public DateTime? LastResume { get; private set; }
 
+    /// <summary>Only Windows has Modern Standby to tell apart; here every sleep raises <see cref="Suspending"/>.</summary>
+    public DateTime? StandbySince => null;
+    public void KeepRunningInStandby(bool on) { }
+
     public void Start()
     {
         _sleepSignals = new LineWatcher("gdbus",
