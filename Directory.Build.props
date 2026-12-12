@@ -14,7 +14,7 @@
     <PlatformTarget>x64</PlatformTarget>
 
     <!-- Single source of truth for the app version. CI overrides it from the git tag. -->
-    <Version>2.2.1</Version>
+    <Version>2.2.2</Version>
     <Product>SensorBridge</Product>
     <Company>SensorBridge</Company>
     <Copyright>Copyright (c) Nalin Mahi</Copyright>
