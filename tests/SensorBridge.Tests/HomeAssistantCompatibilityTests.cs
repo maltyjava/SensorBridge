@@ -57,7 +57,8 @@ public class HomeAssistantCompatibilityTests
         {
           "name": "CPU Package Temp",
           "unique_id": "bedroom_pc_cpu_temp",
-          "availability": [{ "topic": "sensor_bridge/bedroom_pc/status" }],
+          "availability": [{ "topic": "sensor_bridge/bedroom_pc/status" }, { "topic": "sensor_bridge/bedroom_pc/available/sensor/cpu_temp" }],
+          "availability_mode": "all",
           "state_topic": "sensor_bridge/bedroom_pc/sensors/cpu",
           "unit_of_measurement": "°C",
           "device_class": "temperature",

@@ -37,6 +37,8 @@ public sealed partial class HomeAssistantBridge : ObservableObject
     private readonly SemaphoreSlim _flushSignal = new(0, int.MaxValue);
     private readonly Dictionary<string, string> _publishedConfigs = new();
     private readonly HashSet<string> _subscribed = [];
+    // Entity key → whether the broker has it as available, including entities of another PC that shares this device.
+    private readonly Dictionary<string, bool> _available = new();
     private CancellationTokenSource? _cts;
     private Timer? _syncDebounce;
     private bool _startupComplete;
@@ -246,9 +248,13 @@ public sealed partial class HomeAssistantBridge : ObservableObject
 
     private async Task OnConnectedAsync()
     {
-        lock (_gate) _resetPending = true;
+        lock (_gate)
+        {
+            _resetPending = true;
+            _available.Clear();
+        }
         await PublishPresenceAsync(online: !InPowerTransition);
-        await _mqtt.SubscribeAsync([HomeAssistantStatusTopic]);
+        await _mqtt.SubscribeAsync([HomeAssistantStatusTopic, Discovery.EntityAvailabilityTopic(Mqtt, "+/+")]);
         await SyncAsync();
         await FlushAsync(full: true);
     }
@@ -279,6 +285,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         await _syncLock.WaitAsync();
         try
         {
+            var reannounce = false;
             lock (_gate)
             {
                 if (_resetPending)
@@ -286,10 +293,12 @@ public sealed partial class HomeAssistantBridge : ObservableObject
                     _publishedConfigs.Clear();
                     _subscribed.Clear();
                     _resetPending = false;
+                    reannounce = true;
                 }
             }
             var mqtt = Mqtt;
             Dictionary<string, string> wanted;
+            HashSet<string> keys;
             HashSet<string> commandTopics;
             lock (_gate)
             {
@@ -297,6 +306,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
                     .SelectMany(r => r.Entities)
                     .GroupBy(e => Discovery.ConfigTopic(mqtt, e))
                     .ToDictionary(g => g.Key, g => Discovery.BuildConfig(mqtt, g.First(), _settings.Current.Updates.RepositoryUrl).ToJsonString());
+                keys = _registrations.Values.SelectMany(r => r.Entities).Select(Discovery.Key).ToHashSet();
                 commandTopics = _commandsByTopic.Keys.Select(k => Discovery.StateTopic(mqtt, k)).ToHashSet();
             }
 
@@ -306,6 +316,8 @@ public sealed partial class HomeAssistantBridge : ObservableObject
                 if (await _mqtt.PublishAsync(topic, payload, retain: true))
                     _publishedConfigs[topic] = payload;
             }
+            foreach (var key in keys)
+                await SetAvailableAsync(mqtt, key, true, force: reannounce);
 
             if (!_legacyCleaned)
             {
@@ -317,12 +329,22 @@ public sealed partial class HomeAssistantBridge : ObservableObject
             if (_startupComplete)
             {
                 var previous = _runtime.Read(s => s.PublishedDiscoveryTopics.ToList());
+                // Entities this PC no longer has, or that only another PC sharing the device has, stay in Home Assistant as
+                // unavailable, so they keep their settings there. Ones of an earlier device ID are removed.
                 foreach (var stale in previous.Concat(_publishedConfigs.Keys).Distinct().Where(t => !wanted.ContainsKey(t)).ToList())
                 {
+                    _publishedConfigs.Remove(stale);
+                    if (Discovery.KeyFromConfigTopic(mqtt, stale) is { } key)
+                    {
+                        await SetAvailableAsync(mqtt, key, false);
+                        continue;
+                    }
                     _log.LogInformation("Removing entity from Home Assistant: {Topic}", stale);
                     await _mqtt.PublishAsync(stale, "", retain: true);
-                    _publishedConfigs.Remove(stale);
                 }
+                List<string> missing;
+                lock (_gate) missing = _available.Where(a => a.Value && !keys.Contains(a.Key)).Select(a => a.Key).ToList();
+                foreach (var key in missing) await SetAvailableAsync(mqtt, key, false);
                 var current = wanted.Keys.OrderBy(t => t).ToList();
                 if (!previous.OrderBy(t => t).SequenceEqual(current))
                     _runtime.Update(s => s.PublishedDiscoveryTopics = current);
@@ -343,6 +365,52 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         {
             _syncLock.Release();
         }
+    }
+
+    private async Task SetAvailableAsync(MqttSettings mqtt, string key, bool available, bool force = false)
+    {
+        lock (_gate)
+            if (!force && _available.TryGetValue(key, out var known) && known == available) return;
+        if (!await _mqtt.PublishAsync(Discovery.EntityAvailabilityTopic(mqtt, key), available ? "online" : "offline", retain: true)) return;
+        lock (_gate) _available[key] = available;
+        if (!available) _log.LogInformation("{Entity} isn't set up on this PC; showing it as unavailable in Home Assistant", key);
+    }
+
+    /// <summary>
+    /// What the broker already had for an entity, sent once after connecting. Later messages are ignored: they are our own,
+    /// or from a second PC that is connected at the same time, and answering those could go on forever.
+    /// </summary>
+    private void OnAvailability(string key, MqttMessage message)
+    {
+        if (!message.Retain || message.Payload.Length == 0) return;
+        lock (_gate) if (!_available.TryAdd(key, message.Payload == "online")) return;
+        ScheduleSync();
+    }
+
+    /// <summary>Deletes the entities from Home Assistant that this PC doesn't have, instead of showing them as unavailable.</summary>
+    public async Task<int> RemoveUnavailableEntitiesAsync()
+    {
+        await _syncLock.WaitAsync();
+        try
+        {
+            var mqtt = Mqtt;
+            List<string> unavailable;
+            lock (_gate)
+            {
+                var keys = _registrations.Values.SelectMany(r => r.Entities).Select(Discovery.Key).ToHashSet();
+                unavailable = _available.Keys.Where(k => !keys.Contains(k)).ToList();
+            }
+            foreach (var key in unavailable)
+            {
+                var parts = key.Split('/');
+                await _mqtt.PublishAsync(Discovery.ConfigTopic(mqtt, parts[0], parts[1]), "", retain: true);
+                await _mqtt.PublishAsync(Discovery.EntityAvailabilityTopic(mqtt, key), "", retain: true);
+                lock (_gate) _available.Remove(key);
+                _log.LogInformation("Removed entity from Home Assistant: {Entity}", key);
+            }
+            return unavailable.Count;
+        }
+        finally { _syncLock.Release(); }
     }
 
     // ── Commands ──────────────────────────────────────────────────────────────
@@ -369,6 +437,11 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         var prefix = mqtt.ResolvedBaseTopic + "/";
         if (!message.Topic.StartsWith(prefix, StringComparison.Ordinal)) return;
         var suffix = message.Topic[prefix.Length..];
+        if (suffix.StartsWith("available/", StringComparison.Ordinal))
+        {
+            OnAvailability(suffix["available/".Length..], message);
+            return;
+        }
 
         CommandBinding? binding;
         lock (_gate) _commandsByTopic.TryGetValue(suffix, out binding);

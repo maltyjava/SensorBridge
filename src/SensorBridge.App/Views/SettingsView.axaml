@@ -36,6 +36,8 @@
                                 <TextBlock Text="{Binding Mqtt.StatusText}" TextWrapping="Wrap" />
                                 <TextBlock Classes="caption" Margin="0,10,0,6" Text="Retained command messages (left behind by scripts or tools) can re-trigger actions every time SensorBridge reconnects. This deletes them from the broker." />
                                 <Button Content="Clear retained commands" Command="{Binding ClearRetainedCommandsCommand}" />
+                                <TextBlock Classes="caption" Margin="0,14,0,6" TextWrapping="Wrap" Text="Entities that aren't set up on this PC, or not any more, stay in Home Assistant as unavailable. This deletes them." />
+                                <Button Content="Remove unavailable entities" Command="{Binding RemoveUnavailableEntitiesCommand}" />
                             </StackPanel>
                         </Border>
 

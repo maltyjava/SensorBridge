@@ -260,6 +260,18 @@ public sealed partial class SettingsTools(
     }
 
     [RelayCommand]
+    private async Task RemoveUnavailableEntities()
+    {
+        if (!mqtt.IsConnected)
+        {
+            ToolMessage = "Connect to MQTT first.";
+            return;
+        }
+        if (!await Ui.ConfirmAsync("Remove unavailable entities", "Entities that aren't set up on this PC are deleted from Home Assistant. Another PC that shares this device adds its own again when it connects.", "Remove")) return;
+        ToolMessage = $"Removed {await bridge.RemoveUnavailableEntitiesAsync()} entities from Home Assistant.";
+    }
+
+    [RelayCommand]
     private Task CheckForUpdates() => updates.CheckAsync();
 
     [RelayCommand]
