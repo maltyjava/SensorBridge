@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using MQTTnet;
 using MQTTnet.Formatter;
 using MQTTnet.Protocol;
+using SensorBridge.Core.Platform;
 using SensorBridge.Core.Settings;
 
 namespace SensorBridge.Core.Mqtt;
@@ -35,6 +36,9 @@ public sealed partial class MqttConnection : ObservableObject
 
     [ObservableProperty] public partial MqttConnectionState State { get; private set; } = MqttConnectionState.Disconnected;
     [ObservableProperty] public partial string StatusText { get; private set; } = "Not connected";
+
+    /// <summary>Time since the last input on this PC, or null if unknown. Replaced in tests.</summary>
+    internal Func<CancellationToken, Task<TimeSpan?>>? IdleTime { get; set; }
 
     public bool IsConnected => _client?.IsConnected == true;
 
@@ -216,7 +220,14 @@ public sealed partial class MqttConnection : ObservableObject
             var reason = lost?.ReasonString ?? lost?.Exception?.Message ?? lost?.Reason.ToString() ?? "unknown";
             var flapping = IsFlapping(connectedAt);
             // MQTT 5 brokers say when it was a takeover; with 3.1.1 repeated drops are the only sign.
-            var takenOver = lost?.Reason == MqttClientDisconnectReason.SessionTakenOver || (flapping && settings.Protocol == MqttProtocol.V311);
+            var takenOver = flapping && settings.Protocol == MqttProtocol.V311;
+            if (lost?.Reason == MqttClientDisconnectReason.SessionTakenOver)
+            {
+                SetState(MqttConnectionState.Disconnected, $"Another PC is connected as '{settings.EffectiveClientId}'. This one takes over again when you use it.");
+                _log.LogInformation("Another PC connected as {ClientId}; staying offline until this one is used", settings.EffectiveClientId);
+                if (!await WaitUntilUsedAsync(ct)) return;
+                continue;
+            }
             if (!takenOver && flapping)
             {
                 delay = TimeSpan.FromSeconds(30);
@@ -239,6 +250,36 @@ public sealed partial class MqttConnection : ObservableObject
             if (!await DelayAsync(delay, ct)) return;
         }
     }
+
+    /// <summary>
+    /// Two PCs can share one device in Home Assistant, so they use the same client ID and the broker keeps only the
+    /// newest connection. Reconnecting straight away would take it back from the PC in use, so wait for input here.
+    /// </summary>
+    private async Task<bool> WaitUntilUsedAsync(CancellationToken ct)
+    {
+        var takenOverAt = DateTime.UtcNow;
+        using var monitor = new IdleMonitor(_log);
+        var idleTime = IdleTime ?? monitor.IdleTimeAsync;
+        try
+        {
+            await idleTime(ct); // on Wayland the first answer only starts the measuring
+            await Task.Delay(TakeBackAfter, ct);
+            while (true)
+            {
+                if (await idleTime(ct) is not { } idle)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), ct); // this desktop can't tell
+                    return true;
+                }
+                if (DateTime.UtcNow - idle > takenOverAt + TimeSpan.FromSeconds(1)) return true;
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+        }
+        catch (OperationCanceledException) { return false; }
+    }
+
+    /// <summary>Keeps two PCs that are both being used from swapping the connection back and forth all the time.</summary>
+    internal TimeSpan TakeBackAfter { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>MQTT 3.1.1 brokers just drop the old connection on takeover, so detect the pattern instead.</summary>
     private bool IsFlapping(DateTime connectedAt)
