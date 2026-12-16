@@ -30,7 +30,7 @@ public class WindowsSettingsTests
     {
         var s = JsonSerializer.Deserialize<AppSettings>("""{ "displays": { "backend": "KScreen" } }""", Json.Options)!;
         Assert.Equal(DisplayBackend.Auto, s.Displays.Backend);
-        Assert.False(OnlyOnAttribute.Shows(typeof(PowerProfileSettings).GetProperty(nameof(PowerProfileSettings.CpuLimitEnabled))));
+        Assert.False(OnlyOnAttribute.Shows(typeof(DisplayBackend).GetField(nameof(DisplayBackend.KScreen))));
         Assert.True(OnlyOnAttribute.Shows(typeof(GeneralSettings).GetProperty(nameof(GeneralSettings.RunAsAdministrator))));
     }
 
@@ -40,6 +40,31 @@ public class WindowsSettingsTests
     [InlineData("power-saver", "961cc777-2547-4f9d-8174-7d86181b8a7a")]
     public void Linux_power_profiles_map_to_windows_power_modes(string profile, string guidStart) =>
         Assert.StartsWith(guidStart, PowerProfiles.Resolve(profile));
+}
+
+public class PackageLimitTests
+{
+    private const ulong Firmware = 0x004282A800DF82A8; // HP OMEN MAX 16, 85 W / 85 W in 1/8 W units
+    private const int Unit = 3;
+
+    [Fact]
+    public void Limits_are_read_in_watts() => Assert.Equal(new CpuLimits(85, 85), PackageLimit.Decode(Firmware, Unit));
+
+    [Fact]
+    public void Only_the_two_limits_change()
+    {
+        var value = PackageLimit.With(Firmware, new CpuLimits(45, 120), Unit);
+        Assert.Equal(new CpuLimits(45, 120), PackageLimit.Decode(value, Unit));
+        Assert.Equal(0UL, (value ^ Firmware) & 0xFFFF8000FFFF8000);
+        Assert.Equal(Firmware, PackageLimit.With(value, new CpuLimits(85, 85), Unit));
+    }
+
+    [Fact]
+    public void The_firmware_lock_is_seen()
+    {
+        Assert.False(PackageLimit.IsLocked(Firmware));
+        Assert.True(PackageLimit.IsLocked(Firmware | 1UL << 63));
+    }
 }
 
 public class ModernStandbyTests

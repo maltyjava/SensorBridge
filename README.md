@@ -17,7 +17,7 @@ PC sensors and controls for Home Assistant over MQTT, for Windows and Linux, in 
 | Audio, media level | Core Audio | `pactl`, and `pw-record` (PipeWire) or `parec` (PulseAudio) |
 | Now playing | Windows media sessions | MPRIS |
 | Idle detection | Last input time | Wayland `ext-idle-notify`, Mutter (GNOME) or `xprintidle` (X11) |
-| Power mode | Windows 11 power mode; GPU power through [OmenMon](https://github.com/seakyy/OmenMon-Reborn) | power-profiles-daemon; GPU power through HP's firmware (acpi_call); CPU PL1/PL2 through powercap |
+| Power mode | Windows 11 power mode; GPU power through [OmenMon](https://github.com/seakyy/OmenMon-Reborn); CPU PL1/PL2 through the PawnIO driver | power-profiles-daemon; GPU power through HP's firmware (acpi_call); CPU PL1/PL2 through powercap |
 | PC power, sleep and resume | Windows power APIs | systemd-logind |
 | Game streaming | Sunshine's UDP video port (47998), and/or process names | The same |
 | Start at sign-in | Task Scheduler task (elevated, no UAC prompt) | systemd user service |
@@ -65,11 +65,17 @@ Settings, state and logs live in `~/.config/SensorBridge`. To reuse Windows sett
 
 Linux differences:
 - **GPU power** (HP OMEN laptops) uses the same firmware call as OmenMon: Base Power, Extra Power (custom TGP) or Extra Power with Boost (adds Dynamic Boost; needs `nvidia-powerd` running).
-- **CPU power limit** (Intel) sets PL1 and PL2 on both RAPL copies (MSR and MMIO) and sets them again when the firmware changes them. Turned off, the earlier limits are put back. (Linux only.)
+- **CPU power limit** (Intel) sets PL1 and PL2 on both RAPL copies (MSR and MMIO). On Windows only the MSR copy can be set, so limits above the firmware's MMIO copy have no effect there.
 - **Hibernate** needs a swap partition or file; zram alone isn't enough.
 - **Audio devices** have different names, and sensors published from the Sensors page have different IDs, so pick those again.
 - **iGPU load (Intel)** is the share of time the GPU was awake (not in RC6), which reads higher than Windows' 3D load.
 - **Free space** only counts mounted file systems.
+
+## CPU power limit (PL1/PL2)
+
+On Intel CPUs, SensorBridge can hold the sustained (PL1) and boost (PL2) package power limits, and sets them again when the firmware changes them. Turned off, the earlier limits are put back; a restart also brings the firmware's own back.
+
+PL1 is an average over the firmware's time window (often about a minute), so a lower PL1 alone takes a while to show. Set PL2 to the same value for a limit that applies at once. On Windows it needs SensorBridge to run as administrator (the default) and the PawnIO driver.
 
 ## Two PCs, one device
 

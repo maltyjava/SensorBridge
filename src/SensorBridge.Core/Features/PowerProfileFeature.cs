@@ -28,7 +28,7 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
     public override string Id => "powerprofile";
     public override string DisplayName => "Power mode";
     public override string Description => OperatingSystem.IsWindows()
-        ? "Windows 11 power mode: best performance, balanced or best power efficiency. Also GPU power on HP OMEN laptops (through OmenMon)."
+        ? "Windows 11 power mode: best performance, balanced or best power efficiency. Also GPU power on HP OMEN laptops (through OmenMon), and a CPU power limit (PL1/PL2) on Intel CPUs."
         : "Performance, balanced or power saver, through power-profiles-daemon. Also GPU power on HP OMEN laptops, and a CPU power limit (PL1/PL2) on Intel CPUs.";
     public override string Icon => "Flash24";
 
@@ -169,7 +169,11 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
     /// <summary>Called every poll: puts the limits back if the firmware changed them (HP's does on each mode change).</summary>
     private void ApplyCpuLimits()
     {
-        if (!HasCpuLimit) return;
+        if (!HasCpuLimit)
+        {
+            _cpuProblem = Settings.CpuLimitEnabled ? CpuPowerLimit.Unavailable : null;
+            return;
+        }
         var domains = CpuPowerLimit.Domains();
         if (!Settings.CpuLimitEnabled)
         {

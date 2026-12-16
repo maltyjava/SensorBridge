@@ -365,14 +365,13 @@ public sealed class PowerProfileSettings : FeatureSettings
     [Setting("GPU power", Order = 4, Description = "Used while GPU power doesn't follow the power mode. Base Power is the lowest, Extra Power raises the GPU's power limit (custom TGP), Extra Power with Boost adds Dynamic Boost on top."), Choices(ChoiceSources.GpuPowerLevels)]
     public string ManualGpuPower { get; set; } = Platform.OmenMon.ExtraPowerWithBoost;
 
-    [OnlyOn(OnlyOn.Linux)]
-    [Setting("Limit CPU power", Order = 5, Description = "Intel CPUs: sets the package power limits below, and sets them again whenever the firmware changes them (HP laptops do on every power mode change). Turned off, the firmware's limits are put back.")]
+    [Setting("Limit CPU power", Order = 5, Description = "Intel CPUs: sets the package power limits below, and sets them again whenever the firmware changes them (HP laptops do on every power mode change). Turned off, the firmware's limits are put back. On Windows this needs administrator rights and the PawnIO driver.")]
     public bool CpuLimitEnabled { get; set; }
 
-    [Setting("CPU sustained limit, PL1 (W)", Order = 6, Min = 5, Max = 300), OnlyOn(OnlyOn.Linux)]
+    [Setting("CPU sustained limit, PL1 (W)", Order = 6, Min = 5, Max = 300)]
     public int CpuPl1Watts { get; set; } = 80;
 
-    [Setting("CPU boost limit, PL2 (W)", Order = 7, Min = 5, Max = 300), OnlyOn(OnlyOn.Linux)]
+    [Setting("CPU boost limit, PL2 (W)", Order = 7, Min = 5, Max = 300)]
     public int CpuPl2Watts { get; set; } = 80;
 
     [Setting("OmenMon.exe path", Order = 8, Description = "Leave empty to use the copy of OmenMon that's running, or the one last seen running."), OnlyOn(OnlyOn.Windows)]
