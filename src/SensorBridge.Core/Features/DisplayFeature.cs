@@ -17,6 +17,8 @@ public sealed partial class DisplayFeature(
     private bool _manualMode;
     private string? _override;
     private DateTime _overrideUntil;
+    private string? _chosen; // the display someone picked last, and until when that beats the order in the settings
+    private DateTime _chosenUntil;
     private int _refreshQueued;
     private bool _laptopChosen;
     private readonly PlugInGuard _plugIn = new();
@@ -75,30 +77,50 @@ public sealed partial class DisplayFeature(
         await RefreshAsync(immediate);
     }
 
-    /// <summary>Puts back the displays that the desktop turned off because another one was plugged in.</summary>
+    /// <summary>
+    /// Undoes what the desktop did because a display was plugged in or switched on: outside Multiple mode only one
+    /// stays on, and in Multiple mode the ones that were on come back.
+    /// </summary>
     private async Task<bool> UndoPlugInLayoutAsync()
     {
+        // Monitors come and go while the screen is off; compare with how things were before that once it is back on.
+        if (Context.Power.StandbySince is not null) return false;
         var s = Settings;
-        var monitors = displays.GetMonitors();
-        var connected = s.Displays.Where(d => monitors.Any(m => m.Matches(d.MonitorId))).Select(d => d.Name).ToList();
-        var on = s.Displays.Where(d => monitors.Any(m => m.IsActive && m.Matches(d.MonitorId))).Select(d => d.Name).ToList();
-        if (_plugIn.Check(connected, on, _manualMode, s.FallbackDisplay, s.LaptopDisplay, DateTime.UtcNow) is not { } names) return false;
+        var (connected, on) = CurrentLayout();
+        var chosen = DateTime.UtcNow < _chosenUntil ? _chosen : null;
+        // A laptop screen that was chosen on purpose takes its place in the order; otherwise it gives way to any other display.
+        var laptop = _laptopChosen ? "" : s.LaptopDisplay;
+        if (_plugIn.Check(connected, on, _manualMode, chosen, s.FallbackDisplay, laptop, DateTime.UtcNow) is not { } names) return false;
 
         var wanted = names.Select(Find).OfType<DisplayEntry>().ToList();
+        _lastAutoSwitchAt = DateTime.UtcNow;
+        if (!_manualMode)
+        {
+            Log.LogInformation("A display was plugged in or switched on; showing only {Display} (on now: {On})", string.Join(" + ", names), string.Join(" + ", on));
+            // The sound follows a display that takes over; for one that was already in use it is left alone.
+            await ShowAsync(wanted, _plugIn.WasInUse(names[0]) ? null : wanted.FirstOrDefault());
+            return true;
+        }
         Log.LogInformation("The desktop changed the layout when a display was plugged in; switching back to {Displays}", string.Join(" + ", names));
         if (wanted.Any(IsLaptop)) _laptopChosen = true; // it was on before
-        _lastAutoSwitchAt = DateTime.UtcNow;
         await SetActiveAsync(wanted);
         AcceptLayout();
         return true;
     }
 
-    private void AcceptLayout()
+    /// <summary>The configured displays that are connected and the ones that are on, in settings order.</summary>
+    private (List<string> Connected, List<string> On) CurrentLayout()
     {
         var monitors = displays.GetMonitors();
-        _plugIn.Accept(
-            Settings.Displays.Where(d => monitors.Any(m => m.Matches(d.MonitorId))).Select(d => d.Name),
-            Settings.Displays.Where(d => monitors.Any(m => m.IsActive && m.Matches(d.MonitorId))).Select(d => d.Name));
+        // Windows also lists monitors it remembers but that aren't connected now.
+        return (Settings.Displays.Where(d => monitors.Any(m => m.IsAvailable && m.Matches(d.MonitorId))).Select(d => d.Name).ToList(),
+            Settings.Displays.Where(d => monitors.Any(m => m.IsActive && m.Matches(d.MonitorId))).Select(d => d.Name).ToList());
+    }
+
+    private void AcceptLayout()
+    {
+        var (connected, on) = CurrentLayout();
+        _plugIn.Accept(connected, on);
     }
 
     /// <summary>
@@ -112,7 +134,7 @@ public sealed partial class DisplayFeature(
         if (_override is not null && DateTime.UtcNow < _overrideUntil) return; // a switch is still settling
         if (DateTime.UtcNow - _lastAutoSwitchAt < TimeSpan.FromSeconds(10)) return;
 
-        var replacement = LaptopScreen.Replacement(s.Displays, displays.GetMonitors(), s.LaptopDisplay, s.FallbackDisplay);
+        var replacement = LaptopScreen.Replacement(s.Displays, displays.GetMonitors(), s.LaptopDisplay, s.FallbackDisplay, _manualMode);
         if (replacement is null) return;
         _lastAutoSwitchAt = DateTime.UtcNow;
         Log.LogInformation("The laptop screen came on; switching to {Displays}", string.Join(" + ", replacement.Select(d => d.Name)));
@@ -255,6 +277,8 @@ public sealed partial class DisplayFeature(
             return;
         }
         var wanted = plan.Select(Find).OfType<DisplayEntry>().ToList();
+        _chosen = turnOn ? entry.Name : null;
+        _chosenUntil = DateTime.UtcNow.AddSeconds(Settings.SwitchSettleSeconds);
         await ShowAsync(wanted, turnOn ? entry : null);
         await RefreshAsync(immediate: true);
     }

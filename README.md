@@ -71,12 +71,16 @@ Linux differences:
 - **iGPU load (Intel)** is the share of time the GPU was awake (not in RC6), which reads higher than Windows' 3D load.
 - **Free space** only counts mounted file systems.
 
+## Two PCs, one device
+
+To use two PCs as the same device in Home Assistant, give them the same **Device ID** (and leave **Client ID** blank, or the same) in *Settings → MQTT*, keep the MQTT protocol version at 5.0, and use the same names for displays and audio outputs. The PC that connects last is the one Home Assistant sees and controls; the other stays offline until you use its keyboard or mouse. Entities that only one of the PCs has keep their last value while the other is connected.
+
 ## Using it
 
 - **Tray icon**: quick controls for display, audio, power mode, cooler, SQM, away mode and PC power. Double-click to open the window.
 - **Dashboard**: live sensor values and all controls.
 - **Features**: turn whole features on or off. Disabling one removes its entities from Home Assistant.
-- **Settings**: every option, generated from the settings model. Settings that only mean something on the other system are hidden. Use **Move up** and **Move down** to order a list: the display, audio and cooler preset drop-downs in Home Assistant follow that order.
+- **Settings**: every option, generated from the settings model. Settings that only mean something on the other system are hidden. Use **Move up** and **Move down** to order a list: the display, audio and cooler preset drop-downs in Home Assistant follow that order. For displays it is also the priority: when one is switched on while Multiple is off, only the highest one stays on.
 - **Sensors**: everything the hardware monitor reads; tick **Publish** to create a Home Assistant entity for it.
 - **Logs** and **About** (version, updates, data folder).
 

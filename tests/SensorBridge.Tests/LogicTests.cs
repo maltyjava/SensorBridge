@@ -323,7 +323,7 @@ public class LaptopScreenTests
         new(id, id, id, $@"\?\DISPLAY#{id}#5&1", active, available);
 
     private static string[] Replacement(params MonitorInfo[] monitors) =>
-        LaptopScreen.Replacement(Displays, monitors, "Internal", "Virtual")?.Select(d => d.Name).ToArray() ?? [];
+        LaptopScreen.Replacement(Displays, monitors, "Internal", "Virtual", multiple: false)?.Select(d => d.Name).ToArray() ?? [];
 
     [Fact]
     public void Switches_to_the_fallback_when_windows_turns_the_laptop_screen_on() =>
@@ -347,7 +347,15 @@ public class LaptopScreenTests
 
     [Fact]
     public void Does_nothing_without_a_laptop_screen_configured() =>
-        Assert.Null(LaptopScreen.Replacement(Displays, [Monitor("BOE0B67", true), Monitor("TCT0270", false)], "", "Virtual"));
+        Assert.Null(LaptopScreen.Replacement(Displays, [Monitor("BOE0B67", true), Monitor("TCT0270", false)], "", "Virtual", multiple: false));
+
+    [Fact]
+    public void Keeps_only_the_first_display_unless_multiple_is_selected()
+    {
+        MonitorInfo[] monitors = [Monitor("BOE0B67", true), Monitor("XXX3400", true), Monitor("TCT0270", true)];
+        Assert.Equal(["Monitor"], Replacement(monitors));
+        Assert.Equal(["Monitor", "Virtual"], LaptopScreen.Replacement(Displays, monitors, "Internal", "Virtual", multiple: true)!.Select(d => d.Name));
+    }
 }
 
 public class ActiveDisplayStateTests

@@ -165,7 +165,7 @@ public sealed class MqttSettings
     [Setting("Manufacturer", Order = 13)]
     public string Manufacturer { get; set; } = "";
 
-    [Setting("Client ID", Order = 14, Description = "Blank = device ID. Two clients with the same ID keep disconnecting each other.")]
+    [Setting("Client ID", Order = 14, Description = "Blank = device ID. PCs that share a device in Home Assistant need the same one: the PC you are using takes over the connection.")]
     public string ClientId { get; set; } = "";
 
     [Setting("Base topic", Order = 15, Description = "{device_id} is replaced with the device ID.")]
@@ -262,7 +262,7 @@ public enum DisplayBackend
 
 public sealed class DisplaySettings : FeatureSettings
 {
-    [Setting("Displays", Order = 1, Description = "Monitor ID is part of the EDID hardware ID (e.g. GSM5BBF). Use 'Detect monitors' to fill it in. The order here is the order of the Home Assistant drop-down.")]
+    [Setting("Displays", Order = 1, Description = "Monitor ID is part of the EDID hardware ID (e.g. GSM5BBF). Use 'Detect monitors' to fill it in. The order here is the order of the Home Assistant drop-down, and the priority when a display is switched on: unless Multiple is selected, only the highest one stays on.")]
     public List<DisplayEntry> Displays { get; set; } = [];
 
     [Setting("Laptop screen", Order = 2, Description = "Kept off whenever another display is connected: if the desktop turns it on (e.g. because the active monitor was switched off), SensorBridge switches to the fallback display instead."), Choices(ChoiceSources.OptionalDisplays)]
