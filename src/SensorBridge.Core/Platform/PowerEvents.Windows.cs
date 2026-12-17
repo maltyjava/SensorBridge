@@ -8,6 +8,7 @@ public sealed class PowerEvents : IDisposable
 {
     private readonly ILogger<PowerEvents> _log;
     private readonly ModernStandby _standby;
+    internal ModernStandby Standby => _standby;
     private int _shuttingDown;
 
     /// <summary>Create it on the UI thread: SystemEvents only delivers power notifications to a thread with a message loop.</summary>
@@ -15,6 +16,7 @@ public sealed class PowerEvents : IDisposable
     {
         _log = log;
         _standby = new ModernStandby(log);
+        _standby.Ended += () => Raise(StandbyEnded, nameof(StandbyEnded));
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.SessionEnding += OnSessionEnding;
@@ -23,6 +25,9 @@ public sealed class PowerEvents : IDisposable
     public event Action? Suspending;
     public event Action? Resumed;
     public event Action? DisplaySettingsChanged;
+
+    /// <summary>The PC left Modern Standby.</summary>
+    public event Action? StandbyEnded;
 
     /// <summary>The PC is about to shut down or restart, or the user is signing out. Raised once.</summary>
     public event Action? ShuttingDown;

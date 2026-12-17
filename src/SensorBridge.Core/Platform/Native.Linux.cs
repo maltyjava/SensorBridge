@@ -49,11 +49,19 @@ public static class Native
         return (v[3] + v[4], v.Sum()); // idle + iowait
     }
 
+    /// <summary>What this PC can do now, e.g. hibernating needs enough swap. Both, if logind can't be asked.</summary>
+    public static async Task<(bool Sleep, bool Hibernate)> SuspendOptionsAsync() => (await CanAsync("CanSuspend"), await CanAsync("CanHibernate"));
+
+    private static async Task<bool> CanAsync(string method)
+    {
+        var can = await Shell.RunAsync("busctl", ["call", .. Login1, method]);
+        return !can.Ok || can.Output.Contains("\"yes\"");
+    }
+
     /// <summary>Sleeps or hibernates through systemd-logind. <paramref name="legacy"/> is a Windows setting.</summary>
     public static async Task SuspendAsync(bool hibernate, bool legacy = false)
     {
-        var can = await Shell.RunAsync("busctl", ["call", .. Login1, hibernate ? "CanHibernate" : "CanSuspend"]);
-        if (can.Ok && !can.Output.Contains("\"yes\""))
+        if (!await CanAsync(hibernate ? "CanHibernate" : "CanSuspend"))
             throw new InvalidOperationException(hibernate
                 ? "This PC can't hibernate (it needs a swap partition or file at least as big as its memory, not zram)."
                 : "This PC can't sleep, or sleeping isn't allowed.");

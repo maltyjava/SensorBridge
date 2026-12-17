@@ -46,6 +46,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
     private bool _resetPending;
     private DateTime _lastFullRefresh = DateTime.MinValue;
     private int _transitionToken;
+    private string _transitionReason = "";
 
     public HomeAssistantBridge(MqttConnection mqtt, PowerEvents power, SettingsStore settings, RuntimeStateStore runtime, ILogger<HomeAssistantBridge> log)
     {
@@ -68,6 +69,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         _mqtt.MessageReceived += OnMessage;
         _power.Suspending += OnSuspending;
         _power.Resumed += OnResumed;
+        _power.StandbyEnded += OnStandbyEnded;
         Register(BridgeOwner, [new SensorEntity("bridge_status", "SensorBridge Status", "sensors/bridge_status") { Icon = "mdi:api", StateClass = null }]);
         PublishState("sensors/bridge_status", "Running");
         _ = Task.Run(() => FlushLoopAsync(_cts.Token));
@@ -82,6 +84,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         _mqtt.MessageReceived -= OnMessage;
         _power.Suspending -= OnSuspending;
         _power.Resumed -= OnResumed;
+        _power.StandbyEnded -= OnStandbyEnded;
     }
 
     private void OnSuspending() => BeginPowerTransition("sleep");
@@ -91,6 +94,12 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         EndPowerTransition("resume");
         // The old socket rarely survives sleep; reconnect now instead of waiting for the keep-alive to time out.
         _ = _mqtt.RestartAsync();
+    }
+
+    /// <summary>Modern Standby has no resume notification; this ends a sleep that was asked for from SensorBridge.</summary>
+    private void OnStandbyEnded()
+    {
+        if (InPowerTransition && _transitionReason == "sleep") OnResumed();
     }
 
     // ── Registration ──────────────────────────────────────────────────────────
@@ -208,6 +217,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
     {
         if (!Mqtt.OfflineDuringPowerTransitions) return;
         var token = Interlocked.Increment(ref _transitionToken);
+        _transitionReason = reason;
         InPowerTransition = true;
         _log.LogInformation("Power transition started ({Reason}): marking offline", reason);
         _ = PublishPresenceAsync(online: false);
@@ -216,7 +226,9 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         {
             _ = Task.Run(async () =>
             {
-                await Task.Delay(delay);
+                // In Modern Standby programs may keep running, and the PC is asleep all the same.
+                do await Task.Delay(delay);
+                while (_power.StandbySince is not null && Volatile.Read(ref _transitionToken) == token);
                 if (InPowerTransition && Volatile.Read(ref _transitionToken) == token)
                 {
                     _log.LogWarning("No resume after {Reason} within {Seconds}s; marking online again", reason, (int)delay.TotalSeconds);

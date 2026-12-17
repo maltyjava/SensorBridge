@@ -28,6 +28,7 @@ public sealed class PowerEvents : IDisposable
 
     /// <summary>Only Windows has Modern Standby to tell apart; here every sleep raises <see cref="Suspending"/>.</summary>
     public DateTime? StandbySince => null;
+    public event Action? StandbyEnded { add { } remove { } }
     public void KeepRunningInStandby(bool on) { }
 
     public void Start()

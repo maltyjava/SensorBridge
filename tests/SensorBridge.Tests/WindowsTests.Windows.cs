@@ -94,6 +94,44 @@ public class ModernStandbyTests
         Assert.Empty(log.Warnings);
     }
 
+    [Fact]
+    public async Task Sleep_lasts_until_standby_ends()
+    {
+        // Not saved: the settings file is shared by all tests.
+        var settings = new SettingsStore(Microsoft.Extensions.Logging.Abstractions.NullLogger<SettingsStore>.Instance);
+        settings.Current.Mqtt.Enabled = false;
+        settings.Current.Mqtt.OfflineDuringPowerTransitions = true;
+        using var power = new PowerEvents(Microsoft.Extensions.Logging.Abstractions.NullLogger<PowerEvents>.Instance);
+        var bridge = new SensorBridge.Core.HomeAssistant.HomeAssistantBridge(
+            new SensorBridge.Core.Mqtt.MqttConnection(settings, Microsoft.Extensions.Logging.Abstractions.NullLogger<SensorBridge.Core.Mqtt.MqttConnection>.Instance),
+            power, settings, new RuntimeStateStore(Microsoft.Extensions.Logging.Abstractions.NullLogger<RuntimeStateStore>.Instance),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SensorBridge.Core.HomeAssistant.HomeAssistantBridge>.Instance);
+        bridge.Start();
+
+        // Asleep: longer than the recovery time, but still offline until the screen comes on.
+        bridge.BeginPowerTransition("sleep", TimeSpan.FromMilliseconds(100));
+        power.Standby.SetDisplay(on: false);
+        await Task.Delay(500);
+        Assert.True(bridge.InPowerTransition);
+        power.Standby.SetDisplay(on: true);
+        Assert.False(bridge.InPowerTransition);
+
+        // Never went to sleep: back online after the recovery time.
+        bridge.BeginPowerTransition("sleep", TimeSpan.FromMilliseconds(100));
+        for (var i = 0; i < 100 && bridge.InPowerTransition; i++) await Task.Delay(50);
+        Assert.False(bridge.InPowerTransition);
+        await bridge.StopAsync();
+    }
+
+    [Fact]
+    public async Task Sleep_options_match_windows()
+    {
+        var (sleep, hibernate) = await Native.SuspendOptionsAsync();
+        Assert.True(sleep || !ModernStandby.IsSupported);
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power");
+        if (key?.GetValue("HibernateEnabled") is 0) Assert.False(hibernate);
+    }
+
     private sealed class WarningLog : Microsoft.Extensions.Logging.ILogger
     {
         public List<string> Warnings { get; } = [];

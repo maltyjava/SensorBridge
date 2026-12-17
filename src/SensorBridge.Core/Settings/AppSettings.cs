@@ -393,12 +393,12 @@ public sealed class PowerProfileEntry
     [Setting("GPU power"), Choices(ChoiceSources.GpuPowerLevels)] public string GpuPower { get; set; } = "";
 }
 
-public enum SleepMethod { [Description("Sleep (SetSuspendState)")] Native, [Description("Legacy rundll32 (as in 1.x)")] LegacyRundll32 }
+public enum SleepMethod { [Description("Sleep")] Native, [Description("Legacy rundll32 (as in 1.x)")] LegacyRundll32 }
 
 public sealed class PcPowerSettings : FeatureSettings
 {
     [Setting("Sleep method", Order = 1,
-        Description = "Sleep calls SetSuspendState directly. Legacy rundll32 matches SensorBridge 1.x, which hibernates instead of sleeping when hibernation is enabled.")]
+        Description = "Sleep starts standby the way this PC supports. Legacy rundll32 matches SensorBridge 1.x, which hibernates instead of sleeping when hibernation is enabled.")]
     [OnlyOn(OnlyOn.Windows)]
     public SleepMethod SleepMethod { get; set; } = SleepMethod.Native;
 

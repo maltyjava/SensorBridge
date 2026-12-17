@@ -46,7 +46,7 @@ Quit the old version first (both use the same MQTT client ID and would keep disc
 Behaviour changes from 1.x:
 - Retained command messages are ignored by default (they made actions re-run on every reconnect). *Settings → MQTT → Clear retained commands* removes any left on the broker.
 - GPU load/temperature come from the "GPU Core" sensor; 1.x took the highest matching sensor (e.g. memory-controller load).
-- **Sleep PC** really sleeps. 1.x used `rundll32 SetSuspendState`, which hibernates when hibernation is enabled; *Settings → PC power → Sleep method* restores the old behaviour.
+- **Sleep PC** really sleeps. 1.x used `rundll32 SetSuspendState`, which hibernates when hibernation is enabled; *Settings → PC power → Sleep method* restores the old behaviour. On PCs with Modern Standby it turns the screen off, which is how standby starts there. Sleep and Hibernate are only offered (dashboard, tray and Home Assistant) if the PC can do them; after `powercfg /hibernate on` Hibernate comes back within a minute.
 - The cooler only skips **OFF** when it is already off (a duplicate OFF puts the firmware in a half-on state); ON is always sent.
 - New entities: *Cancel Shutdown*, *Lock PC*, and now-playing attributes on *Media Playing*.
 

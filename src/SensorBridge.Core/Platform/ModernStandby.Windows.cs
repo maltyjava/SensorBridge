@@ -42,6 +42,22 @@ internal sealed class ModernStandby : IDisposable
         }
     }
 
+    /// <summary>The screen came back on after standby.</summary>
+    public event Action? Ended;
+
+    /// <summary>
+    /// Goes into standby by turning the screen off, which is what starts it. SetSuspendState can't: without hibernation
+    /// it reports success and does nothing, and with it the PC hibernates.
+    /// </summary>
+    public static void Enter()
+    {
+        // Our own hidden window, so the request doesn't depend on another program answering it.
+        var window = CreateWindowEx(0, "STATIC", null, 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (window == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        try { SendMessage(window, WM_SYSCOMMAND, SC_MONITORPOWER, MonitorOff); }
+        finally { DestroyWindow(window); }
+    }
+
     public void Start()
     {
         if (!IsSupported || _registration != IntPtr.Zero) return;
@@ -63,6 +79,7 @@ internal sealed class ModernStandby : IDisposable
         var before = Interlocked.Exchange(ref _since, on ? 0 : DateTime.UtcNow.Ticks);
         if (on == (before == 0)) return;
         _log.LogInformation(on ? "The screen came on: Windows left Modern Standby" : "The screen went off: Windows is going into Modern Standby");
+        if (on) Ended?.Invoke();
     }
 
     /// <summary>
@@ -113,6 +130,9 @@ internal sealed class ModernStandby : IDisposable
     private const uint PBT_POWERSETTINGCHANGE = 0x8013;
     private const uint POWER_REQUEST_CONTEXT_SIMPLE_STRING = 1;
     private const int PowerRequestExecutionRequired = 3;
+    private const uint WM_SYSCOMMAND = 0x112;
+    private const nint SC_MONITORPOWER = 0xF170;
+    private const nint MonitorOff = 2;
 
     private delegate uint DeviceNotifyCallback(IntPtr context, uint type, IntPtr setting);
 
@@ -151,4 +171,14 @@ internal sealed class ModernStandby : IDisposable
 
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowEx(uint exStyle, string className, string? name, uint style, int x, int y, int width, int height,
+        IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint SendMessage(IntPtr window, uint message, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(IntPtr window);
 }

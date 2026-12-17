@@ -131,6 +131,16 @@ public static class Native
     [DllImport("powrprof.dll", SetLastError = true)]
     private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
 
+    [DllImport("powrprof.dll")]
+    private static extern bool IsPwrSuspendAllowed();
+
+    [DllImport("powrprof.dll")]
+    private static extern bool IsPwrHibernateAllowed();
+
+    /// <summary>What this PC can do now; hibernation can be turned on and off (powercfg /hibernate).</summary>
+    public static Task<(bool Sleep, bool Hibernate)> SuspendOptionsAsync() =>
+        Task.FromResult((IsPwrSuspendAllowed() || ModernStandby.IsSupported, IsPwrHibernateAllowed()));
+
     /// <summary>
     /// <paramref name="legacy"/> is SensorBridge 1.x's way (rundll32), which hibernates instead when hibernation is on.
     /// </summary>
@@ -143,6 +153,11 @@ public static class Native
         }
         await Task.Run(() =>
         {
+            if (!hibernate && ModernStandby.IsSupported)
+            {
+                ModernStandby.Enter();
+                return;
+            }
             EnableShutdownPrivilege();
             if (!SetSuspendState(hibernate, false, false))
                 throw new Win32Exception(Marshal.GetLastWin32Error());

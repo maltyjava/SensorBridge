@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
 using SensorBridge.Core.HomeAssistant;
 using SensorBridge.Core.Platform;
@@ -5,7 +6,7 @@ using SensorBridge.Core.Settings;
 
 namespace SensorBridge.Core.Features;
 
-public sealed class PcPowerFeature(FeatureContext context) : FeatureBase<PcPowerSettings>(context)
+public sealed partial class PcPowerFeature(FeatureContext context) : FeatureBase<PcPowerSettings>(context)
 {
     public override string Id => "pcpower";
     public override string DisplayName => "PC power";
@@ -13,6 +14,26 @@ public sealed class PcPowerFeature(FeatureContext context) : FeatureBase<PcPower
     public override string Icon => "Power24";
 
     protected override PcPowerSettings SelectSettings(AppSettings s) => s.PcPower;
+
+    /// <summary>Whether this PC can sleep or hibernate at all; what it can't do isn't offered.</summary>
+    [ObservableProperty] public partial bool CanSleep { get; private set; } = true;
+    [ObservableProperty] public partial bool CanHibernate { get; private set; } = true;
+
+    protected override async Task OnStartAsync(CancellationToken ct)
+    {
+        await CheckOptionsAsync();
+        // Hibernation can be turned on or off while SensorBridge runs.
+        RunEvery(() => TimeSpan.FromMinutes(1), async _ => { if (await CheckOptionsAsync()) RegisterEntities(); }, "Sleep and hibernate check", runImmediately: false);
+    }
+
+    private async Task<bool> CheckOptionsAsync()
+    {
+        var (sleep, hibernate) = await Native.SuspendOptionsAsync();
+        if (sleep == CanSleep && hibernate == CanHibernate) return false;
+        (CanSleep, CanHibernate) = (sleep, hibernate);
+        Log.LogInformation("This PC {Sleep} sleep and {Hibernate} hibernate", sleep ? "can" : "can't", hibernate ? "can" : "can't");
+        return true;
+    }
 
     public Task SleepAsync() => RunCommandAsync("Sleep", async () =>
     {
@@ -81,8 +102,8 @@ public sealed class PcPowerFeature(FeatureContext context) : FeatureBase<PcPower
 
     protected override IEnumerable<Entity> BuildEntities()
     {
-        yield return new ButtonEntity("pc_sleep", "Sleep PC", "control/pc_sleep/cmd", SleepAsync) { Icon = "mdi:sleep" };
-        yield return new ButtonEntity("pc_hibernate", "Hibernate PC", "control/pc_hibernate/cmd", HibernateAsync) { Icon = "mdi:power-sleep" };
+        if (CanSleep) yield return new ButtonEntity("pc_sleep", "Sleep PC", "control/pc_sleep/cmd", SleepAsync) { Icon = "mdi:sleep" };
+        if (CanHibernate) yield return new ButtonEntity("pc_hibernate", "Hibernate PC", "control/pc_hibernate/cmd", HibernateAsync) { Icon = "mdi:power-sleep" };
         yield return new ButtonEntity("pc_restart", "Restart PC", "control/pc_restart/cmd", RestartAsync) { Icon = "mdi:restart" };
         yield return new ButtonEntity("pc_shutdown", "Shutdown PC", "control/pc_shutdown/cmd", ShutdownAsync) { Icon = "mdi:power-off" };
         yield return new ButtonEntity("pc_cancel_shutdown", "Cancel Shutdown", "control/pc_cancel_shutdown/cmd", CancelShutdownAsync) { Icon = "mdi:cancel" };

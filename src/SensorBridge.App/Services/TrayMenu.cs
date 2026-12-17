@@ -63,6 +63,7 @@ public sealed class TrayMenu : IDisposable
         if (e.PropertyName is nameof(IFeature.State) or nameof(DisplayFeature.ActiveDisplay) or nameof(DisplayFeature.Options)
             or nameof(AudioFeature.CurrentSink) or nameof(AudioFeature.SinkNames)
             or nameof(PowerProfileFeature.CurrentProfile) or nameof(PowerProfileFeature.ProfileNames)
+            or nameof(PcPowerFeature.CanSleep) or nameof(PcPowerFeature.CanHibernate)
             or nameof(CoolerFeature.IsOn) or nameof(CoolerFeature.Preset) or nameof(CoolerFeature.PresetNames))
             Ui.Post(_rebuild.Start);
     }
@@ -139,8 +140,8 @@ public sealed class TrayMenu : IDisposable
             items.Add(Submenu("PC",
             [
                 Item("Lock", null, pc.LockAsync),
-                Item("Sleep", null, pc.SleepAsync),
-                Item("Hibernate", null, pc.HibernateAsync),
+                .. pc.CanSleep ? [Item("Sleep", null, pc.SleepAsync)] : Array.Empty<NativeMenuItemBase>(),
+                .. pc.CanHibernate ? [Item("Hibernate", null, pc.HibernateAsync)] : Array.Empty<NativeMenuItemBase>(),
                 Item("Restart…", null, pc.RestartAsync, confirm: "Restart the PC?"),
                 Item("Shut down…", null, pc.ShutdownAsync, confirm: "Shut down the PC?"),
                 Item("Cancel restart/shutdown", null, pc.CancelShutdownAsync),
