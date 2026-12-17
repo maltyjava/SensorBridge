@@ -28,6 +28,9 @@ public static class OmenGpu
         catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException) { return false; }
     }
 
+    /// <summary>Whether there is an OmenMon to set it with: the configured one, a running one, or the one last seen.</summary>
+    public static bool IsAvailable => IsSupported() && OmenMonCli.FindExecutable(ConfiguredPath, RememberedPath) is not null;
+
     /// <summary>OmenMon handles its own access, so "Grant access" never has anything to do for GPU power.</summary>
     public static bool NeedsAccess => false;
 

@@ -21,9 +21,8 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
     private string? _gpuProblem;
     private DateTime _gpuFailedAt;
     private string? _cpuProblem;
-    /// <summary>The firmware's limits per domain, from before SensorBridge changed them, to put back when the limit is turned off.</summary>
-    private readonly Dictionary<string, CpuLimits> _firmwareCpu = [];
-    private bool _cpuLimited;
+    /// <summary>Per domain, while the CPU limit is on.</summary>
+    private readonly Dictionary<string, CpuLimitTracker> _cpuLimits = [];
 
     public override string Id => "powerprofile";
     public override string DisplayName => "Power mode";
@@ -35,7 +34,7 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
     [ObservableProperty] public partial string CurrentProfile { get; private set; } = "unknown";
     [ObservableProperty] public partial IReadOnlyList<string> ProfileNames { get; private set; } = [];
 
-    /// <summary>An HP laptop whose GPU power can be set.</summary>
+    /// <summary>An HP laptop whose GPU power can be set; on Windows only while OmenMon is found.</summary>
     [ObservableProperty] public partial bool HasGpuPower { get; private set; }
     /// <summary>The level the firmware reports, or "" before it's known.</summary>
     [ObservableProperty] public partial string GpuPower { get; private set; } = "";
@@ -46,6 +45,11 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
     [ObservableProperty] public partial bool CpuLimitOn { get; private set; }
     [ObservableProperty] public partial int CpuPl1 { get; private set; }
     [ObservableProperty] public partial int CpuPl2 { get; private set; }
+    /// <summary>Omen Gaming Hub manages PL1, so there is one limit to set instead of two.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CpuPl1Label))]
+    public partial bool HasOneCpuLimit { get; private set; }
+    public string CpuPl1Label => HasOneCpuLimit ? "CPU limit (W)" : "PL1 sustained (W)";
     /// <summary>The limits the CPU has now, e.g. "PL1 80 W, PL2 80 W".</summary>
     [ObservableProperty] public partial string CpuLimitsNow { get; private set; } = "";
 
@@ -62,8 +66,9 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
         OmenGpu.Found -= RememberOmenMon;
         OmenGpu.Found += RememberOmenMon;
 #endif
-        HasGpuPower = OmenGpu.IsSupported();
+        HasGpuPower = OmenGpu.IsAvailable;
         HasCpuLimit = CpuPowerLimit.Domains().Count > 0;
+        HasOneCpuLimit = HasCpuLimit && CpuPowerLimit.Pl1IsManaged;
         _gpuAppliedFor = null;
         _gpuProblem = _cpuProblem = null;
         ShowSettings();
@@ -126,6 +131,8 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
             : Settings.Profiles.FirstOrDefault(p => PowerProfiles.Resolve(p.Guid) == current)?.Name ?? current;
         Publish("control/power_profile/state", CurrentProfile, immediate);
 
+        CheckGpuPowerAvailable();
+
         // After a failure (e.g. before access was granted) it's tried again once a minute.
         if (current is not null && (current != _gpuAppliedFor || _gpuProblem is not null && DateTime.UtcNow - _gpuFailedAt > TimeSpan.FromMinutes(1)))
         {
@@ -137,6 +144,18 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
         if (current is null) SetStatus(FeatureState.Warning, PowerProfiles.Unavailable);
         else if ((_gpuProblem ?? _cpuProblem) is { } problem) SetStatus(FeatureState.Warning, problem);
         else if (State == FeatureState.Warning) SetStatus(FeatureState.Running, "");
+    }
+
+    /// <summary>GPU power comes and goes with OmenMon on Windows: without it there is nothing to show or set.</summary>
+    private void CheckGpuPowerAvailable()
+    {
+        var available = OmenGpu.IsAvailable;
+        if (available == HasGpuPower) return;
+        HasGpuPower = available;
+        _gpuAppliedFor = null;
+        _gpuProblem = null;
+        Log.LogInformation("GPU power is {State}", available ? "available" : "hidden: OmenMon wasn't found");
+        RegisterEntities();
     }
 
     /// <summary>The level for <paramref name="profile"/> (a power-profiles-daemon name), or null to leave GPU power alone.</summary>
@@ -174,6 +193,7 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
             _cpuProblem = Settings.CpuLimitEnabled ? CpuPowerLimit.Unavailable : null;
             return;
         }
+        HasOneCpuLimit = CpuPowerLimit.Pl1IsManaged;
         var domains = CpuPowerLimit.Domains();
         if (!Settings.CpuLimitEnabled)
         {
@@ -182,16 +202,23 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
         }
         else
         {
-            var wanted = new CpuLimits(Settings.CpuPl1Watts, Settings.CpuPl2Watts);
             string? problem = null;
             foreach (var domain in domains)
             {
-                if (CpuPowerLimit.Read(domain) is not { } now || now == wanted) continue;
-                if (!_cpuLimited) _firmwareCpu.TryAdd(domain, now);
+                if (CpuPowerLimit.Read(domain) is not { } now) continue;
+                if (!_cpuLimits.TryGetValue(domain, out var tracker)) _cpuLimits[domain] = tracker = new CpuLimitTracker();
+                var changed = tracker.Observe(now);
+                var wanted = tracker.Target(new CpuLimits(Settings.CpuPl1Watts, Settings.CpuPl2Watts), HasOneCpuLimit);
+                if (now == wanted)
+                {
+                    tracker.Wrote(now);
+                    continue;
+                }
                 try
                 {
                     CpuPowerLimit.Write(domain, wanted);
-                    if (_cpuLimited) Log.LogInformation("CPU power limit on {Domain} was changed to {Now}; set to {Wanted} again", Path.GetFileName(domain), now, wanted);
+                    tracker.Wrote(CpuPowerLimit.Read(domain) ?? wanted); // The CPU may round or clamp it.
+                    if (changed) Log.LogInformation("CPU power limit on {Domain} was changed to {Now}; set to {Wanted} again", Path.GetFileName(domain), now, wanted);
                     else Log.LogInformation("CPU power limit on {Domain} set to {Wanted} (was {Now})", Path.GetFileName(domain), wanted, now);
                 }
                 catch (UnauthorizedAccessException) { problem = "The CPU power limit needs access: use Grant access on the dashboard."; }
@@ -199,17 +226,22 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
             }
             if (problem is not null && problem != _cpuProblem) Log.LogWarning("{Problem}", problem);
             _cpuProblem = problem;
-            _cpuLimited = problem is null;
         }
 
-        CpuLimitsNow = domains.Count > 0 && CpuPowerLimit.Read(domains[0]) is { } limits ? $"Now {limits}" : "";
+        CpuLimitsNow = domains.Count > 0 && CpuPowerLimit.Read(domains[0]) is { } limits ? DescribeCpuLimits(limits, HasOneCpuLimit) : "";
     }
+
+    internal static string DescribeCpuLimits(CpuLimits now, bool pl1IsManaged) => !pl1IsManaged
+        ? $"Now {now}"
+        : now.Pl2 < now.Pl1
+            ? $"Now {now.Pl2} W. Omen Gaming Hub allows up to {now.Pl1} W."
+            : $"Now {now}, set by Omen Gaming Hub.";
 
     private void RestoreCpuLimits()
     {
-        if (!_cpuLimited) return;
-        foreach (var (domain, limits) in _firmwareCpu)
+        foreach (var (domain, tracker) in _cpuLimits)
         {
+            if (CpuPowerLimit.Read(domain) is not { } now || tracker.Restored(now) is var limits && limits == now) continue;
             try
             {
                 CpuPowerLimit.Write(domain, limits);
@@ -217,8 +249,7 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.LogWarning("CPU power limit on {Domain} couldn't be put back: {Error}", Path.GetFileName(domain), ex.Message); }
         }
-        _firmwareCpu.Clear();
-        _cpuLimited = false;
+        _cpuLimits.Clear();
     }
 
     public Task SelectAsync(string name) => RunCommandAsync($"Power mode → {name}", async () =>
@@ -260,9 +291,10 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
 
     public Task SetCpuLimitAsync(bool on) => SaveAsync($"CPU power limit → {(on ? "on" : "off")}", s => s.CpuLimitEnabled = on);
 
-    /// <summary>Keeps PL2 at least PL1, moving the other one if needed.</summary>
+    /// <summary>Keeps PL2 at least PL1, moving the other one if needed. With one limit, either of them sets both.</summary>
     public Task SetCpuWattsAsync(int? pl1, int? pl2) => SaveAsync($"CPU power limit → PL1 {pl1}, PL2 {pl2}", s =>
     {
+        if (HasOneCpuLimit) pl1 = pl2 = pl1 ?? pl2;
         if (pl1 is { } a) s.CpuPl1Watts = Math.Clamp(a, MinWatts, MaxWatts);
         if (pl2 is { } b) s.CpuPl2Watts = Math.Clamp(b, MinWatts, MaxWatts);
         if (s.CpuPl2Watts < s.CpuPl1Watts)

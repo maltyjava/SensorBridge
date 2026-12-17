@@ -365,7 +365,7 @@ public sealed class PowerProfileSettings : FeatureSettings
     [Setting("GPU power", Order = 4, Description = "Used while GPU power doesn't follow the power mode. Base Power is the lowest, Extra Power raises the GPU's power limit (custom TGP), Extra Power with Boost adds Dynamic Boost on top."), Choices(ChoiceSources.GpuPowerLevels)]
     public string ManualGpuPower { get; set; } = Platform.OmenMon.ExtraPowerWithBoost;
 
-    [Setting("Limit CPU power", Order = 5, Description = "Intel CPUs: sets the package power limits below, and sets them again whenever the firmware changes them (HP laptops do on every power mode change). Turned off, the firmware's limits are put back. On Windows this needs administrator rights and the PawnIO driver.")]
+    [Setting("Limit CPU power", Order = 5, Description = "Intel CPUs: sets the package power limits below, and sets them again whenever the firmware changes them (HP laptops do on every power mode change). Turned off, the firmware's limits are put back. On Windows this needs administrator rights and the PawnIO driver. While Omen Gaming Hub runs, PL1 below is the one limit used, and it can only lower the CPU below what Omen Gaming Hub allows.")]
     public bool CpuLimitEnabled { get; set; }
 
     [Setting("CPU sustained limit, PL1 (W)", Order = 6, Min = 5, Max = 300)]

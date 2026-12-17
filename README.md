@@ -77,6 +77,10 @@ On Intel CPUs, SensorBridge can hold the sustained (PL1) and boost (PL2) package
 
 PL1 is an average over the firmware's time window (often about a minute), so a lower PL1 alone takes a while to show. Set PL2 to the same value for a limit that applies at once. On Windows it needs SensorBridge to run as administrator (the default) and the PawnIO driver.
 
+**With Omen Gaming Hub:** it keeps putting its own PL1 back, so while it runs SensorBridge leaves PL1 alone and holds the CPU with PL2 instead. There is then one limit to set (changing PL1 or PL2 in Home Assistant sets both). Set PL1 and PL2 in Omen Gaming Hub as high as you ever want them, and lower the CPU from SensorBridge; it can't go above Omen Gaming Hub's PL1.
+
+**GPU power** on Windows is only shown while OmenMon is found (running, seen before, or set in Settings).
+
 ## Two PCs, one device
 
 To use two PCs as the same device in Home Assistant, give them the same **Device ID** (and leave **Client ID** blank, or the same) in *Settings → MQTT*, keep the MQTT protocol version at 5.0, and use the same names for displays and audio outputs. The PC that connects last is the one Home Assistant sees and controls; the other stays offline until you use its keyboard or mouse. Entities that only one of the PCs has (say, a display the other doesn't use) are unavailable while the other is connected, and come back with the PC that has them. Update SensorBridge on both PCs and connect each one once for this to work.

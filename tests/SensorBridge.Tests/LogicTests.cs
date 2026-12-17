@@ -10,6 +10,57 @@ using SensorBridge.Core.Settings;
 
 namespace SensorBridge.Tests;
 
+public class CpuLimitTrackerTests
+{
+    [Fact]
+    public void Both_limits_are_set_and_put_back()
+    {
+        var t = new CpuLimitTracker();
+        Assert.False(t.Observe(new(85, 95)));
+        Assert.Equal(new CpuLimits(45, 60), t.Target(new(45, 60), pl1IsManaged: false));
+        t.Wrote(new(45, 60));
+        Assert.False(t.Observe(new(45, 60)));
+        Assert.Equal(new CpuLimits(85, 95), t.Restored(new(45, 60)));
+    }
+
+    [Fact]
+    public void A_managed_pl1_is_followed_and_pl2_holds_the_cpu()
+    {
+        var t = new CpuLimitTracker();
+        t.Observe(new(130, 160));
+        Assert.Equal(new CpuLimits(130, 60), t.Target(new(60, 60), pl1IsManaged: true));
+        t.Wrote(new(130, 60));
+
+        // Omen Gaming Hub adjusts PL1: nothing to set, as PL2 is still in place.
+        t.Observe(new(110, 60));
+        Assert.Equal(new CpuLimits(110, 60), t.Target(new(60, 60), pl1IsManaged: true));
+        t.Wrote(new(110, 60));
+        Assert.Equal(new CpuLimits(110, 160), t.Restored(new(110, 60)));
+    }
+
+    [Fact]
+    public void Limits_applied_in_the_hub_become_the_ones_to_go_back_to()
+    {
+        var t = new CpuLimitTracker();
+        t.Observe(new(85, 85));
+        t.Wrote(new(85, 45));
+        Assert.True(t.Observe(new(130, 160)));
+        Assert.Equal(new CpuLimits(130, 45), t.Target(new(45, 45), pl1IsManaged: true));
+        t.Wrote(new(130, 45));
+        Assert.Equal(new CpuLimits(130, 160), t.Restored(new(130, 45)));
+    }
+
+    [Fact]
+    public void A_pl1_lowered_before_the_hub_started_is_put_back()
+    {
+        var t = new CpuLimitTracker();
+        t.Observe(new(85, 85));
+        t.Wrote(new(45, 45));
+        t.Observe(new(45, 45));
+        Assert.Equal(new CpuLimits(85, 60), t.Target(new(60, 60), pl1IsManaged: true));
+    }
+}
+
 public class FanCurveTests
 {
     private static FanCurve Parse(string text)

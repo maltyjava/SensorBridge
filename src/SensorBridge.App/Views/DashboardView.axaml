@@ -193,10 +193,10 @@
                                 <TextBlock Text="CPU power limit" Classes="sub" />
                             </DockPanel>
                             <Grid ColumnDefinitions="*,10,*" RowDefinitions="Auto,Auto" IsEnabled="{Binding CpuLimitOn}">
-                                <TextBlock Classes="caption" Text="PL1 sustained (W)" Margin="0,0,0,4" />
-                                <TextBlock Grid.Column="2" Classes="caption" Text="PL2 boost (W)" Margin="0,0,0,4" />
+                                <TextBlock Classes="caption" Text="{Binding Power.CpuPl1Label}" Margin="0,0,0,4" />
+                                <TextBlock Grid.Column="2" Classes="caption" IsVisible="{Binding !Power.HasOneCpuLimit}" Text="PL2 boost (W)" Margin="0,0,0,4" />
                                 <NumericUpDown Grid.Row="1" Value="{Binding CpuPl1}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
-                                <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding CpuPl2}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
+                                <NumericUpDown Grid.Row="1" Grid.Column="2" IsVisible="{Binding !Power.HasOneCpuLimit}" Value="{Binding CpuPl2}" Minimum="5" Maximum="300" Increment="5" FormatString="0" />
                             </Grid>
                             <TextBlock Classes="caption" Text="{Binding Power.CpuLimitsNow}" />
                         </StackPanel>

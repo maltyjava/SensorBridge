@@ -10,6 +10,9 @@ public static class CpuPowerLimit
     /// <summary>Why the limits can't be set here, when that is worth telling; a PC without them just has no domains.</summary>
     public static string? Unavailable => null;
 
+    /// <summary>Nothing else keeps setting PL1 on Linux.</summary>
+    public static bool Pl1IsManaged => false;
+
     public const string PowercapRoot = "/sys/class/powercap";
 
     /// <summary>The package domains, e.g. intel-rapl:0 and intel-rapl-mmio:0 (not their core/uncore subdomains).</summary>

@@ -19,6 +19,19 @@ public static class CpuPowerLimit
     /// <summary>Why the limits can't be set here, or null when they can.</summary>
     public static string? Unavailable => Open() is null ? _problem : null;
 
+    /// <summary>
+    /// Omen Gaming Hub is running: it checks PL1 every second and puts its own value back, but leaves PL2 alone.
+    /// </summary>
+    public static bool Pl1IsManaged
+    {
+        get
+        {
+            var processes = System.Diagnostics.Process.GetProcessesByName("OmenCommandCenterBackground");
+            foreach (var p in processes) p.Dispose();
+            return processes.Length > 0;
+        }
+    }
+
     public static IReadOnlyList<string> Domains() => Open() is null ? [] : [Domain];
 
     public static CpuLimits? Read(string domain)
@@ -36,7 +49,7 @@ public static class CpuPowerLimit
             if (PackageLimit.IsLocked(now)) throw new IOException("the firmware has locked it until the next restart.");
             var wanted = PackageLimit.With(now, limits, _powerUnit);
             module.WriteMsr(PackageLimitMsr, wanted);
-            if (PackageLimit.Decode(module.ReadMsr(PackageLimitMsr), _powerUnit) is var kept && kept != limits)
+            if (PackageLimit.Decode(module.ReadMsr(PackageLimitMsr), _powerUnit) is var kept && (kept.Pl2 != limits.Pl2 || kept.Pl1 != limits.Pl1 && !Pl1IsManaged))
                 throw new IOException($"the CPU kept {kept}.");
         }
     }

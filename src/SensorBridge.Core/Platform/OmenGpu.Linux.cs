@@ -29,6 +29,9 @@ public static class OmenGpu
         && Directory.Exists(Path.Combine(sys, "bus/wmi/devices"))
         && Directory.EnumerateDirectories(Path.Combine(sys, "bus/wmi/devices"), WmiGuid + "*").Any();
 
+    /// <summary>The firmware is called directly, so a supported laptop is all it takes.</summary>
+    public static bool IsAvailable => IsSupported();
+
     /// <summary>True when this version of the helper is installed.</summary>
     public static bool IsHelperInstalled
     {
