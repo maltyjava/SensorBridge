@@ -26,6 +26,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     private DateTime? _lastCommandAt;
     private DateTime _resumedAt;
     private DateTime? _standbySeen;
+    private readonly StandbyStart _standbyStart = new();
     private CoolerSnapshot? _beforeStandby;
     private readonly Queue<double> _standbyTemperatures = new();
     private int _missingTemperatureTicks;
@@ -56,6 +57,8 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         _lease = monitor.Acquire();
         Context.Power.Suspending += OnSuspending;
         Context.Power.Resumed += OnResumed;
+        Context.Power.StandbyBegan += _standbyStart.Note;
+        Bridge.SleepFailed += OnSleepFailed;
         Context.Power.ShuttingDown += OnShuttingDown;
 
         await RunCommandAsync("Cooler startup", ApplyStartupAsync);
@@ -66,6 +69,9 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     {
         Context.Power.Suspending -= OnSuspending;
         Context.Power.Resumed -= OnResumed;
+        Context.Power.StandbyBegan -= _standbyStart.Note;
+        Bridge.SleepFailed -= OnSleepFailed;
+        _standbyStart.Take();
         Context.Power.ShuttingDown -= OnShuttingDown;
         Context.Power.KeepRunningInStandby(false);
         _standbySeen = null;
@@ -333,6 +339,12 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     {
         if (Context.Power.StandbySince is not { } since)
         {
+            // Windows may freeze SensorBridge before it gets here during standby; then this is the first it sees of it.
+            if (_standbyStart.Take() is { } missed && Settings.TurnOffOnSleep)
+            {
+                NoteOffBeforeStandby(missed);
+                _standbySeen ??= missed;
+            }
             if (_standbySeen is not { } began) return;
             _standbySeen = null;
             var before = _beforeStandby;
@@ -353,9 +365,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         {
             _standbySeen = since;
             _standbyTemperatures.Clear();
-            // Switched off just before sleeping, e.g. by a Home Assistant sleep script: turn it back on after waking.
-            if (!IsOn && SleepRestore.StateBeforeSleep(Snapshot(), _beforeLastOff, _lastOffAt, since) is { IsOn: true } before)
-                _beforeStandby = before;
+            NoteOffBeforeStandby(_standbyStart.Take() ?? since);
         }
         if (_lastCommandAt > since)
         {
@@ -386,6 +396,22 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
                 break;
         }
     }
+
+    /// <summary>Switched off just before sleeping, e.g. by a Home Assistant sleep script: turn it back on after waking.</summary>
+    private void NoteOffBeforeStandby(DateTime began)
+    {
+        if (!IsOn && SleepRestore.StateBeforeSleep(Snapshot(), _beforeLastOff, _lastOffAt, began) is { IsOn: true } before)
+            _beforeStandby = before;
+    }
+
+    /// <summary>A sleep script switched the cooler off, but the PC stayed awake: it still needs cooling.</summary>
+    private void OnSleepFailed(DateTime requestedAt) => _ = RunSilentlyAsync(async () =>
+    {
+        if (IsOn || !SleepRestore.ShouldRestore(Settings.ResumeBehavior != CoolerResume.KeepDeviceState, requestedAt, _lastCommandAt)) return;
+        if (SleepRestore.StateBeforeSleep(Snapshot(), _beforeLastOff, _lastOffAt, requestedAt) is not { IsOn: true } before) return;
+        Log.LogInformation("Turning the cooler back on because the PC did not go to sleep");
+        await RestoreAsync(before);
+    });
 
     private Task RestoreAsync(CoolerSnapshot state)
     {

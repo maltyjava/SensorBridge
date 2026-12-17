@@ -16,6 +16,7 @@ public sealed class PowerEvents : IDisposable
     {
         _log = log;
         _standby = new ModernStandby(log);
+        _standby.Began += at => Raise(() => StandbyBegan?.Invoke(at), nameof(StandbyBegan));
         _standby.Ended += () => Raise(StandbyEnded, nameof(StandbyEnded));
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
@@ -25,6 +26,9 @@ public sealed class PowerEvents : IDisposable
     public event Action? Suspending;
     public event Action? Resumed;
     public event Action? DisplaySettingsChanged;
+
+    /// <summary>The PC went into Modern Standby at this time. SensorBridge may be frozen right after, so only take note of it.</summary>
+    public event Action<DateTime>? StandbyBegan;
 
     /// <summary>The PC left Modern Standby.</summary>
     public event Action? StandbyEnded;

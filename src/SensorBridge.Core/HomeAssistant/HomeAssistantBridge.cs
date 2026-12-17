@@ -47,6 +47,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
     private DateTime _lastFullRefresh = DateTime.MinValue;
     private int _transitionToken;
     private string _transitionReason = "";
+    private DateTime _transitionBegan;
 
     public HomeAssistantBridge(MqttConnection mqtt, PowerEvents power, SettingsStore settings, RuntimeStateStore runtime, ILogger<HomeAssistantBridge> log)
     {
@@ -212,12 +213,16 @@ public sealed partial class HomeAssistantBridge : ObservableObject
 
     // ── Power transitions ─────────────────────────────────────────────────────
 
+    /// <summary>The PC was asked to sleep or hibernate at this time, but stayed awake.</summary>
+    public event Action<DateTime>? SleepFailed;
+
     /// <summary>Shows the device as unavailable (e.g. before sleeping). Restored by <see cref="EndPowerTransition"/> or the watchdog.</summary>
     public void BeginPowerTransition(string reason, TimeSpan? recoverAfter = null)
     {
         if (!Mqtt.OfflineDuringPowerTransitions) return;
         var token = Interlocked.Increment(ref _transitionToken);
         _transitionReason = reason;
+        _transitionBegan = DateTime.UtcNow;
         InPowerTransition = true;
         _log.LogInformation("Power transition started ({Reason}): marking offline", reason);
         _ = PublishPresenceAsync(online: false);
@@ -243,6 +248,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         if (!InPowerTransition) return;
         InPowerTransition = false;
         _log.LogInformation("Power transition ended ({Reason}): marking online", reason);
+        if (reason is "watchdog" or "suspend failed" && _transitionReason is ("sleep" or "hibernate")) SleepFailed?.Invoke(_transitionBegan);
         _ = Task.Run(async () =>
         {
             await PublishPresenceAsync(online: true);

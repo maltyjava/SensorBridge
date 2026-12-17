@@ -42,6 +42,9 @@ internal sealed class ModernStandby : IDisposable
         }
     }
 
+    /// <summary>The screen went off, with the time. Windows may freeze SensorBridge within a second after this.</summary>
+    public event Action<DateTime>? Began;
+
     /// <summary>The screen came back on after standby.</summary>
     public event Action? Ended;
 
@@ -76,10 +79,12 @@ internal sealed class ModernStandby : IDisposable
 
     internal void SetDisplay(bool on)
     {
-        var before = Interlocked.Exchange(ref _since, on ? 0 : DateTime.UtcNow.Ticks);
+        var now = DateTime.UtcNow;
+        var before = Interlocked.Exchange(ref _since, on ? 0 : now.Ticks);
         if (on == (before == 0)) return;
         _log.LogInformation(on ? "The screen came on: Windows left Modern Standby" : "The screen went off: Windows is going into Modern Standby");
         if (on) Ended?.Invoke();
+        else Began?.Invoke(now);
     }
 
     /// <summary>

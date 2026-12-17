@@ -81,6 +81,24 @@ public class ModernStandbyTests
     }
 
     [Fact]
+    public void The_start_of_standby_is_kept_until_the_cooler_loop_runs()
+    {
+        // Frozen right after the screen goes off, then awake only briefly before sleeping again.
+        using var power = new PowerEvents(Microsoft.Extensions.Logging.Abstractions.NullLogger<PowerEvents>.Instance);
+        var start = new SensorBridge.Core.Cooling.StandbyStart();
+        power.StandbyBegan += start.Note;
+        power.Standby.SetDisplay(on: false);
+        var first = power.StandbySince;
+        power.Standby.SetDisplay(on: true);
+        Thread.Sleep(5);
+        power.Standby.SetDisplay(on: false);
+        power.Standby.SetDisplay(on: true);
+        Assert.NotNull(first);
+        Assert.Equal(first, start.Take());
+        Assert.Null(start.Take());
+    }
+
+    [Fact]
     public void The_windows_calls_work()
     {
         // Does nothing on PCs without Modern Standby, such as the build server.
@@ -107,6 +125,8 @@ public class ModernStandbyTests
             power, settings, new RuntimeStateStore(Microsoft.Extensions.Logging.Abstractions.NullLogger<RuntimeStateStore>.Instance),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<SensorBridge.Core.HomeAssistant.HomeAssistantBridge>.Instance);
         bridge.Start();
+        var failures = 0;
+        bridge.SleepFailed += _ => Interlocked.Increment(ref failures);
 
         // Asleep: longer than the recovery time, but still offline until the screen comes on.
         bridge.BeginPowerTransition("sleep", TimeSpan.FromMilliseconds(100));
@@ -115,11 +135,20 @@ public class ModernStandbyTests
         Assert.True(bridge.InPowerTransition);
         power.Standby.SetDisplay(on: true);
         Assert.False(bridge.InPowerTransition);
+        Assert.Equal(0, failures);
 
         // Never went to sleep: back online after the recovery time.
         bridge.BeginPowerTransition("sleep", TimeSpan.FromMilliseconds(100));
         for (var i = 0; i < 100 && bridge.InPowerTransition; i++) await Task.Delay(50);
         Assert.False(bridge.InPowerTransition);
+        for (var i = 0; i < 100 && failures == 0; i++) await Task.Delay(20);
+        Assert.Equal(1, failures);
+
+        // A shutdown that is cancelled or times out is not a failed sleep.
+        bridge.BeginPowerTransition("shutdown", TimeSpan.FromMilliseconds(50));
+        for (var i = 0; i < 100 && bridge.InPowerTransition; i++) await Task.Delay(50);
+        await Task.Delay(50);
+        Assert.Equal(1, failures);
         await bridge.StopAsync();
     }
 
