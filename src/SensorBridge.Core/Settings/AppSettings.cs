@@ -108,7 +108,8 @@ public sealed class GeneralSettings
     [OnlyOn(OnlyOn.Windows)]
     public bool RunAsAdministrator { get; set; } = true;
 
-    [Setting("Start minimised to tray", Order = 2)]
+    [Setting("Start minimised to tray", Order = 2,
+        Description = "After an update or restart. At sign-in SensorBridge always starts in the tray, and opening it yourself always shows the window.")]
     public bool StartMinimized { get; set; } = true;
 
     [Setting("Close button minimises to tray", Order = 3, Description = "Use Quit in the tray menu to exit.")]

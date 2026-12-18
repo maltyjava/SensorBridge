@@ -30,6 +30,8 @@ public partial class App : Application
     private ILogger<App>? _log;
     private MainWindow? _window;
     private bool _quitting;
+    private bool _creatingWindow;
+    private WindowMemory? _windowMemory;
 
     public static new App Current => (App)Application.Current!;
     public static IServiceProvider Services => Current._services!;
@@ -110,6 +112,7 @@ public partial class App : Application
             if (_quitting) return;
             _quitting = true;
             _log?.LogInformation("The desktop session is ending");
+            _windowMemory?.Save();
             _services!.GetRequiredService<PowerEvents>().NotifyShuttingDown();
             _services.GetRequiredService<TrayMenu>().Hide();
             try { Task.Run(_services.GetRequiredService<FeatureHost>().StopAsync).Wait(TimeSpan.FromSeconds(5)); }
@@ -134,7 +137,7 @@ public partial class App : Application
 
         if (options.EnableAutostart) _ = Task.Run(() => _services.GetRequiredService<AutostartService>().Enable());
 
-        if (firstRun || (!settings.Current.General.StartMinimized && !options.Minimized && !options.FromAutostart))
+        if (firstRun || Program.OpenedByUser(options) || (options.HandOff && !options.Minimized && !settings.Current.General.StartMinimized))
             ShowMainWindow();
 
         var access = _services.GetRequiredService<HardwareAccessViewModel>();
@@ -246,7 +249,18 @@ public partial class App : Application
     public void ShowMainWindow()
     {
         if (_quitting) return;
-        _window ??= CreateWindow();
+        if (_creatingWindow)
+        {
+            // Windows can deliver another tray click while the window is still being created; that would make a second one.
+            _log?.LogInformation("The window is already being opened");
+            return;
+        }
+        if (_window is null)
+        {
+            _creatingWindow = true;
+            try { _window = CreateWindow(); }
+            finally { _creatingWindow = false; }
+        }
         _ = _services!.GetRequiredService<HardwareAccessViewModel>().RecheckAsync();
         _window.Show();
         if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
@@ -263,8 +277,10 @@ public partial class App : Application
     private MainWindow CreateWindow()
     {
         var window = new MainWindow { DataContext = _services!.GetRequiredService<MainViewModel>() };
+        var placement = _windowMemory = new WindowMemory(window, _services!.GetRequiredService<RuntimeStateStore>());
         window.Closing += (_, args) =>
         {
+            placement.Save();
             if (_quitting || !_services!.GetRequiredService<SettingsStore>().Current.General.CloseToTray) return;
             args.Cancel = true;
             window.Hide();

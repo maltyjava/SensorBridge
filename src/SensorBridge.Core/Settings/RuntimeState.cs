@@ -16,6 +16,19 @@ public sealed class RuntimeState
 
     /// <summary>The user chose "Don't ask again" on the startup prompt for hardware access.</summary>
     public bool HardwareAccessPromptDismissed { get; set; }
+
+    /// <summary>The main window's size and place when it was last closed or hidden.</summary>
+    public WindowPlacement? Window { get; set; }
+}
+
+/// <summary>Size in device-independent pixels, position in screen pixels (null where the desktop doesn't say, e.g. Wayland).</summary>
+public sealed class WindowPlacement
+{
+    public double Width { get; set; }
+    public double Height { get; set; }
+    public int? X { get; set; }
+    public int? Y { get; set; }
+    public bool Maximized { get; set; }
 }
 
 public sealed class CoolerMemory

@@ -56,7 +56,8 @@ public static class Program
         Instance = SingleInstance.Acquire(Options.HandOff || Options.FromAutostart ? TimeSpan.FromSeconds(20) : TimeSpan.Zero);
         if (!Instance.IsPrimary)
         {
-            SingleInstance.SignalPrimary();
+            // Only a launch someone made shows the window; a restart or sign-in start that finds a copy running just ends.
+            if (OpenedByUser(Options)) SingleInstance.SignalPrimary(StartupWait);
             return 0;
         }
 
@@ -65,7 +66,12 @@ public static class Program
         if (!Core.Platform.Native.IsElevated && !Options.HandOff && !Options.FromAutostart && Core.Settings.SettingsStore.Peek().General.RunAsAdministrator)
         {
             Instance.Release();
-            if (Elevation.TryRelaunchElevated(args)) return 0;
+            if (Elevation.TryRelaunchElevated(args))
+            {
+                // The autostart task starts the elevated copy as if at sign-in, in the tray, so ask it for the window.
+                if (OpenedByUser(Options)) SingleInstance.SignalPrimary(StartupWait);
+                return 0;
+            }
             if (!Instance.Reacquire()) return 0;
         }
 #endif
@@ -73,6 +79,12 @@ public static class Program
         using (Instance)
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
     }
+
+    /// <summary>Started from a shortcut or the command line, not at sign-in, by a restart or with --minimized: show the window.</summary>
+    internal static bool OpenedByUser(StartupOptions o) => !o.Minimized && !o.FromAutostart && !o.HandOff;
+
+    /// <summary>How long a second launch waits for a starting copy to be ready to show its window.</summary>
+    private static readonly TimeSpan StartupWait = TimeSpan.FromSeconds(30);
 
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace();
 }

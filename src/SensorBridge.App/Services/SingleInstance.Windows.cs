@@ -47,11 +47,22 @@ public sealed class SingleInstance : IDisposable
         return IsPrimary;
     }
 
-    public static void SignalPrimary()
+    /// <summary>
+    /// Asks the running copy to show its window. It may still be starting (it only listens once it's ready), so this
+    /// waits up to <paramref name="wait"/> for it.
+    /// </summary>
+    public static bool SignalPrimary(TimeSpan wait)
     {
-        if (EventWaitHandle.TryOpenExisting(ShowEventName, out var handle))
+        var until = DateTime.UtcNow + wait;
+        while (true)
         {
-            using (handle) handle.Set();
+            if (EventWaitHandle.TryOpenExisting(ShowEventName, out var handle))
+            {
+                using (handle) handle.Set();
+                return true;
+            }
+            if (DateTime.UtcNow >= until) return false;
+            Thread.Sleep(200);
         }
     }
 

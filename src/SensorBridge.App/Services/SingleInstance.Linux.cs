@@ -28,14 +28,24 @@ public sealed class SingleInstance : IDisposable
         }
     }
 
-    public static void SignalPrimary()
+    /// <summary>
+    /// Asks the running copy to show its window. It may still be starting (it only listens once it's ready), so this
+    /// waits up to <paramref name="wait"/> for it.
+    /// </summary>
+    public static bool SignalPrimary(TimeSpan wait)
     {
-        try
+        var until = DateTime.UtcNow + wait;
+        while (true)
         {
-            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            socket.Connect(new UnixDomainSocketEndPoint(SocketPath));
+            try
+            {
+                using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+                socket.Connect(new UnixDomainSocketEndPoint(SocketPath));
+                return true;
+            }
+            catch (SocketException) when (DateTime.UtcNow < until) { Thread.Sleep(200); }
+            catch (SocketException) { return false; }
         }
-        catch (SocketException) { }
     }
 
     /// <summary>Calls <paramref name="onShow"/> whenever another launch asks this instance to show itself.</summary>
