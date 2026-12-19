@@ -177,6 +177,35 @@ public class StandbyCoolingTests
     }
 }
 
+public class CoolerOffTests
+{
+    private static readonly CoolerStatus On = new(true, 10);
+    private static readonly CoolerStatus Off = new(false, 0);
+
+    /// <summary>Runs it against a cooler that gives these answers in turn, then keeps giving the last one.</summary>
+    private static (bool? Result, int Sent) Ensure(bool accepts, params CoolerStatus?[] answers)
+    {
+        int asked = 0, sent = 0;
+        var result = CoolerOff.Ensure(() => answers[Math.Min(asked++, answers.Length - 1)], () => { sent++; return accepts; }, () => { });
+        return (result, sent);
+    }
+
+    [Fact]
+    public void Never_sends_off_to_a_cooler_that_is_off() => Assert.Equal((true, 0), Ensure(true, Off));
+
+    [Fact]
+    public void Gives_a_slow_cooler_time_instead_of_sending_off_twice() => Assert.Equal((true, 1), Ensure(true, On, On, On, On, Off));
+
+    [Fact]
+    public void Sends_off_again_if_the_cooler_stays_on() => Assert.Equal((false, 2), Ensure(true, On));
+
+    [Fact]
+    public void Does_not_repeat_off_when_the_cooler_stops_answering() => Assert.Equal((null, 1), Ensure(true, On, null));
+
+    [Fact]
+    public void Reports_a_cooler_that_does_not_take_the_command() => Assert.Equal((false, 1), Ensure(false, On));
+}
+
 public class LlanoProtocolTests
 {
     [Fact]
@@ -860,13 +889,26 @@ public class DgpuPollingTests
     }
 
     [Fact]
-    public void A_gpu_that_wakes_up_is_read_straight_away()
+    public void A_gpu_that_wakes_up_is_read_as_soon_as_it_stays_awake()
     {
         var p = new DgpuPolling(TimeSpan.FromSeconds(15));
+        Assert.False(p.CountsAsAsleep(false, T0)); // awake from the start: no need to wait
         p.Read(T0, 0);
-        Assert.False(p.ShouldRead(true, T0.AddSeconds(5)));
-        p.Slept();
+        Assert.True(p.CountsAsAsleep(true, T0.AddSeconds(2)));
+        Assert.True(p.CountsAsAsleep(false, T0.AddSeconds(4)));
+        Assert.False(p.CountsAsAsleep(false, T0.AddSeconds(6)));
         Assert.True(p.ShouldRead(false, T0.AddSeconds(6)));
+    }
+
+    [Fact]
+    public void A_gpu_that_another_program_wakes_briefly_is_left_alone()
+    {
+        var p = new DgpuPolling(TimeSpan.FromSeconds(15));
+        for (var s = 0; s < 60; s += 4)
+        {
+            Assert.True(p.CountsAsAsleep(true, T0.AddSeconds(s)));
+            Assert.True(p.CountsAsAsleep(false, T0.AddSeconds(s + 2)));
+        }
     }
 
     [Theory]
@@ -880,4 +922,57 @@ public class DgpuPollingTests
     [InlineData("GPU Memory Total", "SmallData", 12000.0, 12000.0)]
     public void A_sleeping_gpu_reads_as_idle(string name, string type, double last, double? expected) =>
         Assert.Equal(expected, DgpuPolling.Asleep(name, type, last, 12000));
+}
+
+public class MonitorNameCacheTests
+{
+    private int _asked;
+    private readonly MonitorNameCache<string> _names = new(n => !string.IsNullOrEmpty(n));
+
+    private string? Get(bool available = true, bool active = false, string answer = "LG TV") =>
+        _names.Get("gpu:1", available, active, () => { _asked++; return answer; });
+
+    [Fact]
+    public void A_monitor_is_only_asked_once()
+    {
+        for (var i = 0; i < 100; i++) Assert.Equal("LG TV", Get());
+        Assert.Equal(1, _asked);
+    }
+
+    [Fact]
+    public void It_is_asked_again_when_it_is_switched_on_or_plugged_in()
+    {
+        Get();
+        Assert.Equal("BenQ", Get(active: true, answer: "BenQ"));
+        Get(available: false, answer: "");
+        Assert.Equal("AOC", Get(answer: "AOC"));
+        Assert.Equal(4, _asked);
+    }
+
+    [Fact]
+    public void A_monitor_that_does_not_answer_yet_is_asked_again_for_a_while()
+    {
+        Assert.Equal("", Get(answer: ""));
+        Assert.Equal("LG TV", Get());
+        Assert.Equal(2, _asked);
+        _names.Clear();
+        for (var i = 0; i < 100; i++) Get(answer: "");
+        Assert.Equal(2 + MonitorNameCache<string>.Attempts, _asked);
+    }
+
+    [Fact]
+    public void An_empty_connector_is_not_asked_again()
+    {
+        for (var i = 0; i < 100; i++) Get(available: false, answer: "");
+        Assert.Equal(1, _asked);
+    }
+
+    [Fact]
+    public void A_connector_that_is_gone_is_forgotten()
+    {
+        Get();
+        _names.Keep(new HashSet<string> { "gpu:2" });
+        Get();
+        Assert.Equal(2, _asked);
+    }
 }

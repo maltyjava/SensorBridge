@@ -14,14 +14,19 @@ public sealed class DgpuPolling(TimeSpan idleInterval)
     /// <summary>Above this load the GPU counts as working and is read on every update.</summary>
     private const double BusyLoad = 0;
 
+    /// <summary>Other programs wake the GPU for a second or so; reading it then would only keep it awake longer.</summary>
+    private static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(1.5);
+
     private DateTime _lastRead = DateTime.MinValue;
+    private DateTime? _awakeSince;
+    private bool _slept;
     private bool _busy = true;
 
     public TimeSpan IdleInterval { get; } = idleInterval;
 
     public DgpuPolling() : this(DefaultIdleInterval) { }
 
-    /// <summary>Whether to read the GPU now. <paramref name="asleep"/>: the system says it's powered down.</summary>
+    /// <summary>Whether to read the GPU now. <paramref name="asleep"/>: see <see cref="CountsAsAsleep"/>.</summary>
     public bool ShouldRead(bool asleep, DateTime now)
     {
         if (asleep) return false;
@@ -35,8 +40,24 @@ public sealed class DgpuPolling(TimeSpan idleInterval)
         _busy = load is > BusyLoad;
     }
 
-    /// <summary>The GPU went to sleep: the next time it's awake, read it straight away.</summary>
-    public void Slept() => _busy = true;
+    /// <summary>
+    /// Whether the GPU counts as asleep: while the system has it powered down, and until it has stayed awake for a moment.
+    /// After that it is read straight away.
+    /// </summary>
+    public bool CountsAsAsleep(bool poweredDown, DateTime now)
+    {
+        if (poweredDown)
+        {
+            _slept = _busy = true;
+            _awakeSince = null;
+            return true;
+        }
+        if (!_slept) return false;
+        _awakeSince ??= now;
+        if (now - _awakeSince < SettleTime) return true;
+        _slept = false;
+        return false;
+    }
 
     /// <summary>
     /// What a sensor of a sleeping GPU reads, from its last value: no load, power, clock or memory in use, and an

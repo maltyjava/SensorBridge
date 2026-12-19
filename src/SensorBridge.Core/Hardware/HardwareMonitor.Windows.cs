@@ -122,9 +122,8 @@ public sealed partial class HardwareMonitor
             // Reading an NVIDIA GPU through its driver wakes it, and frequent reads keep an idle one awake
             // (see DgpuPolling), so a laptop's GPU is left alone while Windows has it powered down.
             var hasNvidia = computer.Hardware.Any(h => h.HardwareType == HardwareType.GpuNvidia);
-            var asleep = hasNvidia && DgpuPower.NvidiaAsleep();
-            if (asleep) _dgpu.Slept();
             var now = DateTime.UtcNow;
+            var asleep = hasNvidia && _dgpu.CountsAsAsleep(DgpuPower.NvidiaAsleep(), now);
             var readNvidia = _dgpu.ShouldRead(asleep, now);
             _visitor.SkipNvidia = !readNvidia;
             computer.Accept(_visitor);

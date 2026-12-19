@@ -13,11 +13,18 @@ public sealed partial class DisplayService(ILogger<DisplayService> log)
 {
     private readonly object _gate = new();
     private readonly PowerShellDisplayConfig _powerShell = new(log);
+    private readonly MonitorNameCache<DISPLAYCONFIG_TARGET_DEVICE_NAME?> _names = new(name => !string.IsNullOrEmpty(name?.monitorDevicePath));
 
     public DisplayBackend Backend { get; set; } = DisplayBackend.Auto;
 
     [GeneratedRegex(@"DISPLAY#(?<id>[^#]+)#", RegexOptions.IgnoreCase)]
     private static partial Regex MonitorIdPattern();
+
+    /// <summary>The display layout changed, so look at every monitor again.</summary>
+    public void ForgetNames()
+    {
+        lock (_gate) _names.Clear();
+    }
 
     public IReadOnlyList<MonitorInfo> GetMonitors()
     {
@@ -31,9 +38,10 @@ public sealed partial class DisplayService(ILogger<DisplayService> log)
             foreach (var group in all.GroupBy(p => TargetKey(p.targetInfo)))
             {
                 var path = group.First();
-                var name = TargetName(path.targetInfo.adapterId, path.targetInfo.id);
-                var devicePath = name?.monitorDevicePath ?? "";
                 var isActive = activeKeys.Contains(group.Key);
+                var isAvailable = group.Any(p => p.targetInfo.targetAvailable != 0);
+                var name = _names.Get(group.Key, isAvailable, isActive, () => TargetName(path.targetInfo.adapterId, path.targetInfo.id));
+                var devicePath = name?.monitorDevicePath ?? "";
                 if (devicePath.Length == 0 && !isActive) continue; // an empty connector
 
                 var match = MonitorIdPattern().Match(devicePath);
@@ -43,8 +51,9 @@ public sealed partial class DisplayService(ILogger<DisplayService> log)
                     string.IsNullOrWhiteSpace(name?.monitorFriendlyDeviceName) ? "(unnamed display)" : name.Value.monitorFriendlyDeviceName,
                     devicePath,
                     isActive,
-                    group.Any(p => p.targetInfo.targetAvailable != 0)));
+                    isAvailable));
             }
+            _names.Keep(all.Select(p => TargetKey(p.targetInfo)).ToHashSet());
             return monitors;
         }
     }

@@ -61,6 +61,7 @@ public sealed partial class DisplayFeature(
         {
             await Task.Delay(500);
             Interlocked.Exchange(ref _refreshQueued, 0);
+            displays.ForgetNames();
             try { await RunSilentlyAsync(() => CheckAsync(immediate: true)); }
             catch (Exception ex) { Log.LogDebug(ex, "Display refresh after change failed"); }
         });

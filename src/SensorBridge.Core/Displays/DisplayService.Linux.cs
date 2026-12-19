@@ -17,6 +17,9 @@ public sealed partial class DisplayService(ILogger<DisplayService> log)
 
     public DisplayBackend Backend { get; set; } = DisplayBackend.Auto;
 
+    /// <summary>Only Windows remembers monitor names between checks.</summary>
+    public void ForgetNames() { }
+
     public IReadOnlyList<MonitorInfo> GetMonitors()
     {
         lock (_gate)

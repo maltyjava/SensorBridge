@@ -244,8 +244,7 @@ internal sealed class CoreSource : ISensorSource
     {
         if (!_nvml) return;
         var now = DateTime.UtcNow;
-        var asleep = NvidiaAsleep();
-        if (asleep) _dgpu.Slept();
+        var asleep = _dgpu.CountsAsAsleep(NvidiaAsleep(), now);
         if (_dgpu.ShouldRead(asleep, now) && Nvml.Init())
         {
             try { _nvidia = Nvml.Devices().Select(d => (d.Name, (IReadOnlyList<(string, string, double)>)Nvml.Read(d.Device).ToList())).ToList(); }
