@@ -30,6 +30,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     private CoolerSnapshot? _beforeStandby;
     private readonly Queue<double> _standbyTemperatures = new();
     private int _missingTemperatureTicks;
+    private volatile bool _shuttingDown;
 
     public override string Id => "cooler";
     public override string DisplayName => "Laptop cooler";
@@ -55,9 +56,10 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         _lastManualSpeed = Context.Runtime.Read(r => r.Cooler.HasValue ? r.Cooler.ManualSpeed : s.DefaultManualSpeed);
         _device = new CoolerDevice(vid, pid, Log);
         _lease = monitor.Acquire();
+        _shuttingDown = false;
         Context.Power.Suspending += OnSuspending;
         Context.Power.Resumed += OnResumed;
-        Context.Power.StandbyBegan += _standbyStart.Note;
+        Context.Power.StandbyBegan += OnStandbyBegan;
         Bridge.SleepFailed += OnSleepFailed;
         Context.Power.ShuttingDown += OnShuttingDown;
 
@@ -69,7 +71,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     {
         Context.Power.Suspending -= OnSuspending;
         Context.Power.Resumed -= OnResumed;
-        Context.Power.StandbyBegan -= _standbyStart.Note;
+        Context.Power.StandbyBegan -= OnStandbyBegan;
         Bridge.SleepFailed -= OnSleepFailed;
         _standbyStart.Take();
         Context.Power.ShuttingDown -= OnShuttingDown;
@@ -190,6 +192,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         var attempts = waitForDevice ? 10 : 1;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
+            if (_shuttingDown) return;
             if (_device is not null && _device.Send(LlanoProtocol.On))
             {
                 Thread.Sleep(50);
@@ -212,6 +215,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
 
     private async Task TickAsync()
     {
+        if (_shuttingDown) return; // the cooler is off now, but has to be remembered as it was
         var status = _device?.Poll();
         IsConnected = status is not null;
         if (status is { } s)
@@ -262,7 +266,8 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
             }
         }
         // Without this, Windows freezes SensorBridge in standby before the PC has cooled down, with the cooler still on.
-        Context.Power.KeepRunningInStandby(Settings.TurnOffOnSleep && IsOn && IsConnected);
+        // The same goes while it is off but the PC might still get hot.
+        Context.Power.KeepRunningInStandby(Settings.TurnOffOnSleep && IsConnected && (IsOn || WatchingStandby()));
         PublishState();
     }
 
@@ -298,6 +303,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
             IsOn = device.IsOn;
             Speed = device.IsOn ? device.Speed : 0;
             if (device.IsOn && device.Speed > 0) _lastNonZeroSpeed = device.Speed;
+            Log.LogInformation("The cooler was {State} before SensorBridge started", device.IsOn ? "on" : "off");
         }
 
         switch (s.StartupBehavior)
@@ -326,14 +332,64 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     private void OnShuttingDown()
     {
         if (!Settings.TurnOffOnShutdown || _device is null) return;
-        if (_device.Poll() is { IsOn: false }) return;
         Log.LogInformation("Turning the cooler off because the PC is shutting down");
-        if (!_device.Send(LlanoProtocol.Off)) Log.LogWarning("Cooler OFF command failed");
+        _shuttingDown = true; // from here on nothing turns it back on
+        // After whatever the loop or a command is doing right now, which could otherwise still turn it on.
+        var off = Task.Run(() => RunSilentlyAsync(() =>
+        {
+            switch (EnsureOff())
+            {
+                case true: Log.LogInformation("The cooler is off"); break;
+                case null: Log.LogWarning("The cooler took the OFF command but did not confirm it"); break;
+                case false: Log.LogWarning("The cooler could not be turned off"); break;
+            }
+            return Task.CompletedTask;
+        }));
+        if (!off.Wait(TimeSpan.FromSeconds(3))) Log.LogWarning("Turning the cooler off took too long");
     }
 
+    private bool? EnsureOff() => _device is { } device
+        ? CoolerOff.Ensure(device.Poll, () => device.Send(LlanoProtocol.Off), () => Thread.Sleep(100))
+        : false;
+
     /// <summary>
-    /// Modern Standby: turns the cooler off once the PC has cooled down, and back on when the PC wakes. Like at
-    /// shutdown, the remembered state is left alone, so a start after a flat battery still restores it.
+    /// The screen went off. If the user chose Sleep, Windows freezes SensorBridge a fraction of a second later, whatever it
+    /// asks for, so the cooler has to stop now; if it keeps running instead, <see cref="HandleStandbyAsync"/> takes over.
+    /// </summary>
+    private void OnStandbyBegan(DateTime at)
+    {
+        _standbyStart.Note(at);
+        if (!Settings.TurnOffOnSleep) return;
+        Task.Run(() => RunSilentlyAsync(() => StopForStandbyAsync(at))).Wait(TimeSpan.FromSeconds(1));
+    }
+
+    private Task StopForStandbyAsync(DateTime since)
+    {
+        // It may have had to wait, and the PC may be awake again.
+        if (!IsOn || _shuttingDown || _lastCommandAt > since || Context.Power.StandbySince != since) return Task.CompletedTask;
+        if (_device?.Send(LlanoProtocol.Off) != true)
+        {
+            Log.LogWarning("Cooler OFF command failed");
+            return Task.CompletedTask;
+        }
+        _standbyStart.Take();
+        _standbySeen = since;
+        _standbyTemperatures.Clear();
+        _beforeStandby = Snapshot();
+        IsOn = false;
+        Speed = 0;
+        Log.LogInformation("Turned the cooler off because the PC is going to sleep");
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Whether standby turned the cooler off while the PC may still turn out to need it.</summary>
+    private bool WatchingStandby() => Context.Power.StandbySince is { } since && _beforeStandby is not null
+        && !StandbyCooling.HasCooledDown(_standbyTemperatures, DateTime.UtcNow - since);
+
+    /// <summary>
+    /// Modern Standby, for as long as SensorBridge keeps running in it: turns the cooler back on if the PC gets hot, off again
+    /// once it has cooled down, and back on when the PC wakes. Like at shutdown, the remembered state is left alone, so a
+    /// start after a flat battery still restores it.
     /// </summary>
     private async Task HandleStandbyAsync(double? temperature)
     {
