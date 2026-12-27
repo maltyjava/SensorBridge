@@ -16,13 +16,20 @@ internal static class SecretKey
 
     private static readonly object Gate = new();
     private const int NonceSize = 12, TagSize = 16;
+    private static string? _cachedPath;
+    private static byte[]? _cachedKey;
 
     private static byte[] Load()
     {
         lock (Gate)
         {
             var path = Path.Combine(AppPaths.DataDirectory, "secret.key");
-            if (File.Exists(path) && File.ReadAllBytes(path) is { Length: 32 } existing) return existing;
+            if (_cachedPath == path && _cachedKey is { Length: 32 }) return _cachedKey;
+            if (File.Exists(path) && File.ReadAllBytes(path) is { Length: 32 } existing)
+            {
+                _cachedPath = path;
+                return _cachedKey = existing;
+            }
             Directory.CreateDirectory(AppPaths.DataDirectory);
             var key = RandomNumberGenerator.GetBytes(32);
             using var file = new FileStream(path, new FileStreamOptions
@@ -30,7 +37,8 @@ internal static class SecretKey
                 Mode = FileMode.Create, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
             });
             file.Write(key);
-            return key;
+            _cachedPath = path;
+            return _cachedKey = key;
         }
     }
 

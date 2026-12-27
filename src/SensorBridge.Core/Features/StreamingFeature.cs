@@ -29,7 +29,7 @@ public sealed partial class StreamingFeature(FeatureContext context) : FeatureBa
 
     protected override Task OnStartAsync(CancellationToken ct)
     {
-        RunEvery(() => TimeSpan.FromSeconds(Settings.PollIntervalSeconds), _ => Task.Run(() => Evaluate(false)), "Streaming check");
+        RunEvery(() => TimeSpan.FromSeconds(Settings.PollIntervalSeconds), _ => RunSilentlyAsync(() => Task.Run(() => Evaluate(false))), "Streaming check");
         return Task.CompletedTask;
     }
 

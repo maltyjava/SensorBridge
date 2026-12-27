@@ -28,7 +28,8 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
     private MissingValues _missingPlain = new(MissingGrace);
     private (string, string) _registeredLabels;
     private DateTime _lastNvidiaSmi = DateTime.MinValue;
-    private Dictionary<string, object>? _nvidiaSmiCache;
+    private volatile Dictionary<string, object>? _nvidiaSmiCache;
+    private int _nvidiaSmiRunning;
 
     public override string Id => "hardware";
     public override string DisplayName => "Hardware sensors";
@@ -121,10 +122,15 @@ public sealed partial class HardwareFeature(FeatureContext context, HardwareMoni
 
     private void MergeNvidiaSmi(Dictionary<string, object> gpu)
     {
-        if (DateTime.UtcNow - _lastNvidiaSmi > TimeSpan.FromSeconds(5))
+        if (monitor.IsNvidiaAsleep) return;
+        if (DateTime.UtcNow - _lastNvidiaSmi > TimeSpan.FromSeconds(5) && Interlocked.Exchange(ref _nvidiaSmiRunning, 1) == 0)
         {
             _lastNvidiaSmi = DateTime.UtcNow;
-            _ = Task.Run(async () => _nvidiaSmiCache = await NvidiaSmi.QueryAsync(Stopping));
+            _ = Task.Run(async () =>
+            {
+                try { _nvidiaSmiCache = await NvidiaSmi.QueryAsync(Stopping); }
+                finally { Interlocked.Exchange(ref _nvidiaSmiRunning, 0); }
+            });
         }
         if (_nvidiaSmiCache is { } cached)
             foreach (var (k, v) in cached) gpu.TryAdd(k, v);

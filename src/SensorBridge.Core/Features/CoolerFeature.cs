@@ -31,6 +31,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     private readonly Queue<double> _standbyTemperatures = new();
     private int _missingTemperatureTicks;
     private volatile bool _shuttingDown;
+    private CancellationTokenSource? _shutdownCts;
 
     public override string Id => "cooler";
     public override string DisplayName => "Laptop cooler";
@@ -57,6 +58,8 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         _device = new CoolerDevice(vid, pid, Log);
         _lease = monitor.Acquire();
         _shuttingDown = false;
+        _shutdownCts?.Dispose();
+        _shutdownCts = new CancellationTokenSource();
         Context.Power.Suspending += OnSuspending;
         Context.Power.Resumed += OnResumed;
         Context.Power.StandbyBegan += OnStandbyBegan;
@@ -82,6 +85,9 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         _lease = null;
         _device?.Dispose();
         _device = null;
+        _shutdownCts?.Cancel();
+        _shutdownCts?.Dispose();
+        _shutdownCts = null;
         return Task.CompletedTask;
     }
 
@@ -107,7 +113,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         }
         Preset = Manual;
         _lastManualSpeed = Math.Clamp(percent, 1, 100);
-        WriteSpeed(_lastManualSpeed, waitForDevice: true);
+        await WriteSpeedAsync(_lastManualSpeed, waitForDevice: true);
         Remember();
         PublishState(immediate: true);
     });
@@ -130,7 +136,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         _lastOffAt = DateTime.UtcNow;
     }
 
-    private Task ApplyPresetAsync(string preset)
+    private async Task ApplyPresetAsync(string preset)
     {
         if (preset.Equals(Manual, StringComparison.OrdinalIgnoreCase))
         {
@@ -141,25 +147,27 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
             Preset = Settings.Curves.First(c => c.Name.Equals(preset, StringComparison.OrdinalIgnoreCase)).Name;
             _temperatures.Clear();
             var temp = ReadTemperature();
-            WriteSpeed(Math.Max(1, curve.Evaluate(temp ?? curve.Points[0].Temperature, Settings.InterpolateCurve)), waitForDevice: true);
+            await WriteSpeedAsync(Math.Max(1, curve.Evaluate(temp ?? curve.Points[0].Temperature, Settings.InterpolateCurve)), waitForDevice: true);
         }
         else
         {
             Log.LogWarning("Unknown cooler preset {Preset}", preset);
-            return Task.CompletedTask;
+            return;
         }
         Remember();
         PublishState(immediate: true);
-        return Task.CompletedTask;
     }
 
-    private Task TurnOnAsync()
+    private async Task TurnOnAsync()
     {
-        if (Preset != Manual && Curve(Preset) is not null) return ApplyPresetAsync(Preset);
-        WriteSpeed(_lastManualSpeed > 0 ? _lastManualSpeed : Settings.DefaultManualSpeed, waitForDevice: true);
+        if (Preset != Manual && Curve(Preset) is not null)
+        {
+            await ApplyPresetAsync(Preset);
+            return;
+        }
+        await WriteSpeedAsync(_lastManualSpeed > 0 ? _lastManualSpeed : Settings.DefaultManualSpeed, waitForDevice: true);
         Remember();
         PublishState(immediate: true);
-        return Task.CompletedTask;
     }
 
     private Task TurnOffAsync()
@@ -182,20 +190,21 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     /// ON followed by the speed, as the firmware expects. Repeated ON is harmless. Commands wait up to
     /// 10 seconds for the cooler (it disappears briefly while USB reconnects after sleep); the curve loop doesn't.
     /// </summary>
-    private void WriteSpeed(int percent, bool waitForDevice = false)
+    private async Task WriteSpeedAsync(int percent, bool waitForDevice = false)
     {
         if (percent <= 0)
         {
-            _ = TurnOffAsync();
+            await TurnOffAsync();
             return;
         }
+        var ct = _shutdownCts?.Token ?? CancellationToken.None;
         var attempts = waitForDevice ? 10 : 1;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            if (_shuttingDown) return;
+            if (_shuttingDown || ct.IsCancellationRequested) return;
             if (_device is not null && _device.Send(LlanoProtocol.On))
             {
-                Thread.Sleep(50);
+                try { await Task.Delay(50, ct); } catch (OperationCanceledException) { return; }
                 _device.Send(LlanoProtocol.Speed(percent));
                 IsConnected = true;
                 IsOn = true;
@@ -205,7 +214,10 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
                 return;
             }
             if (attempt == 1 && attempts > 1) Log.LogInformation("Cooler not reachable yet; retrying for up to {Seconds} seconds", attempts);
-            if (attempt < attempts) Thread.Sleep(1000);
+            if (attempt < attempts)
+            {
+                try { await Task.Delay(1000, ct); } catch (OperationCanceledException) { return; }
+            }
         }
         Log.LogWarning("Cooler not reachable; could not set {Speed}%", percent);
         IsConnected = false;
@@ -261,7 +273,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
                 if (next != Speed)
                 {
                     Log.LogInformation("Cooler curve ({Preset}): {Temp:0.0}°C → {Speed}%", Preset, average, next);
-                    WriteSpeed(next);
+                    await WriteSpeedAsync(next);
                 }
             }
         }
@@ -334,6 +346,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         if (!Settings.TurnOffOnShutdown || _device is null) return;
         Log.LogInformation("Turning the cooler off because the PC is shutting down");
         _shuttingDown = true; // from here on nothing turns it back on
+        try { _shutdownCts?.Cancel(); } catch (ObjectDisposedException) { }
         // After whatever the loop or a command is doing right now, which could otherwise still turn it on.
         var off = Task.Run(() => RunSilentlyAsync(() =>
         {

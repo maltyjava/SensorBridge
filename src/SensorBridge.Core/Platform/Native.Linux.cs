@@ -26,6 +26,7 @@ public static class Native
         return (total, available);
     }
 
+    private static readonly Lock CpuTimesLock = new();
     private static (long Idle, long Total)? _lastCpuTimes;
 
     /// <summary>Overall CPU utilisation since the previous call (first call returns 0).</summary>
@@ -35,8 +36,12 @@ public static class Native
         try { line = File.ReadLines("/proc/stat").First(); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { return 0; }
         var now = ParseCpuTimes(line);
-        var previous = _lastCpuTimes;
-        _lastCpuTimes = now;
+        (long Idle, long Total)? previous;
+        lock (CpuTimesLock)
+        {
+            previous = _lastCpuTimes;
+            _lastCpuTimes = now;
+        }
         if (previous is not { } p || now.Total <= p.Total) return 0;
         return Math.Clamp(100 * (1.0 - (double)(now.Idle - p.Idle) / (now.Total - p.Total)), 0, 100);
     }

@@ -34,7 +34,8 @@ public sealed partial class HomeAssistantBridge : ObservableObject
     private readonly HashSet<string> _warnedRetained = [];
 
     private readonly SemaphoreSlim _syncLock = new(1, 1);
-    private readonly SemaphoreSlim _flushSignal = new(0, int.MaxValue);
+    private readonly SemaphoreSlim _flushSignal = new(0, 1);
+    private int _flushPending;
     private readonly Dictionary<string, string> _publishedConfigs = new();
     private readonly HashSet<string> _subscribed = [];
     // Entity key → whether the broker has it as available, including entities of another PC that shares this device.
@@ -81,6 +82,13 @@ public sealed partial class HomeAssistantBridge : ObservableObject
         PublishState("sensors/bridge_status", "Offline");
         await FlushAsync(full: false);
         _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+        lock (_gate)
+        {
+            _syncDebounce?.Dispose();
+            _syncDebounce = null;
+        }
         _mqtt.Connected -= OnConnectedAsync;
         _mqtt.MessageReceived -= OnMessage;
         _power.Suspending -= OnSuspending;
@@ -161,7 +169,11 @@ public sealed partial class HomeAssistantBridge : ObservableObject
             entry.Retain = retain;
             entry.Dirty = true;
         }
-        if (immediate) _flushSignal.Release();
+        if (immediate && Interlocked.Exchange(ref _flushPending, 1) == 0)
+        {
+            try { _flushSignal.Release(); }
+            catch (SemaphoreFullException) { }
+        }
     }
 
     public void PublishState(string topicSuffix, bool on, bool immediate = false) =>
@@ -180,6 +192,7 @@ public sealed partial class HomeAssistantBridge : ObservableObject
             try
             {
                 await _flushSignal.WaitAsync(TimeSpan.FromSeconds(Math.Max(1, Mqtt.PublishIntervalSeconds)), ct);
+                Interlocked.Exchange(ref _flushPending, 0);
                 var full = DateTime.UtcNow - _lastFullRefresh > TimeSpan.FromSeconds(Math.Max(10, Mqtt.FullRefreshSeconds));
                 await FlushAsync(full);
             }

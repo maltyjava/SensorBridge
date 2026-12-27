@@ -24,6 +24,9 @@ public sealed class DgpuPolling(TimeSpan idleInterval)
 
     public TimeSpan IdleInterval { get; } = idleInterval;
 
+    /// <summary>True when the last read reported active GPU load (so NVML can stay open without blocking D3cold).</summary>
+    public bool IsBusy => _busy;
+
     public DgpuPolling() : this(DefaultIdleInterval) { }
 
     /// <summary>Whether to read the GPU now. <paramref name="asleep"/>: see <see cref="CountsAsAsleep"/>.</summary>

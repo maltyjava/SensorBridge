@@ -18,6 +18,8 @@ public sealed partial class HardwareMonitor
 
     private string StatusNote => _elevated ? "" : " (not elevated: CPU temperature/power unavailable)";
 
+    public bool IsNvidiaAsleep => DgpuPower.NvidiaAsleep();
+
     /// <summary>A new set of workers opens a new storage computer.</summary>
     private void OnStopped() => _storageComputer = null;
 

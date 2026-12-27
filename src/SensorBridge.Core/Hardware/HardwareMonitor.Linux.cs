@@ -7,6 +7,8 @@ public sealed partial class HardwareMonitor
 {
     private static string StatusNote => "";
 
+    public bool IsNvidiaAsleep => CoreSource.IsNvidiaAsleep();
+
     private ISensorSource OpenCore()
     {
         var source = new CoreSource(_settings.Current.Hardware);

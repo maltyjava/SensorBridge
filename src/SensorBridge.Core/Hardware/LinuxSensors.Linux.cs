@@ -13,6 +13,7 @@ internal sealed class CoreSource : ISensorSource
     private readonly HardwareSettings _cfg;
     private readonly string _root;
     private readonly bool _nvml;
+    private bool _nvmlOpen;
     private readonly DgpuPolling _dgpu = new();
     /// <summary>The last NVML readings per GPU, reused between reads (see <see cref="DgpuPolling"/>).</summary>
     private IReadOnlyList<(string Name, IReadOnlyList<(string Name, string Type, double Value)> Values)> _nvidia = [];
@@ -44,26 +45,33 @@ internal sealed class CoreSource : ISensorSource
     public SensorBatch Read()
     {
         var r = new List<SensorReading>();
-        if (_cfg.Cpu) ReadCpu(r);
-        if (_cfg.Gpu) ReadGpu(r);
-        if (_cfg.Memory) ReadMemory(r);
-        if (_cfg.Motherboard) ReadOtherHwmon(r);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (_cfg.Cpu) ReadCpu(r, seen);
+        if (_cfg.Gpu) ReadGpu(r, seen);
+        if (_cfg.Memory) ReadMemory(r, seen);
+        if (_cfg.Motherboard) ReadOtherHwmon(r, seen);
         DeviceCount = r.Select(x => x.HardwareId).Distinct().Count();
         return new SensorBatch(r, []);
     }
 
     private string P(string path) => Path.Combine(_root, path);
 
-    private static void Add(List<SensorReading> r, string hwId, string hw, string hwType, string name, string type, double? value)
+    private static void Add(List<SensorReading> r, HashSet<string> seen, string hwId, string hw, string hwType, string name, string type, double? value)
     {
-        var id = $"{hwId}/{type.ToLowerInvariant()}/{name.ToLowerInvariant().Replace(' ', '-').Replace("#", "")}";
-        if (r.Any(x => x.Id == id)) id += $"-{r.Count(x => x.Id.StartsWith(id, StringComparison.Ordinal)) + 1}";
+        var baseId = $"{hwId}/{type.ToLowerInvariant()}/{name.ToLowerInvariant().Replace(' ', '-').Replace("#", "")}";
+        var id = baseId;
+        if (!seen.Add(id))
+        {
+            var n = 2;
+            do id = $"{baseId}-{n++}";
+            while (!seen.Add(id));
+        }
         r.Add(new SensorReading(id, hwId, hw, hwType, name, type, (float?)value));
     }
 
-    private void ReadCpu(List<SensorReading> r)
+    private void ReadCpu(List<SensorReading> r, HashSet<string> seen)
     {
-        void Cpu(string name, string type, double? value) => Add(r, _cpuId, _cpuName, "Cpu", name, type, value);
+        void Cpu(string name, string type, double? value) => Add(r, seen, _cpuId, _cpuName, "Cpu", name, type, value);
 
         foreach (var dir in Sys.Dirs(P("sys/class/hwmon")))
         {
@@ -119,24 +127,24 @@ internal sealed class CoreSource : ISensorSource
         }
     }
 
-    private void ReadGpu(List<SensorReading> r)
+    private void ReadGpu(List<SensorReading> r, HashSet<string> seen)
     {
-        ReadNvidia(r);
+        ReadNvidia(r, seen);
 
         foreach (var card in Sys.Dirs(P("sys/class/drm")).Where(d => Path.GetFileName(d) is var n && n.StartsWith("card") && !n.Contains('-')))
         {
             var index = Path.GetFileName(card)[4..];
             switch (Sys.Text(Path.Combine(card, "device/vendor")))
             {
-                case "0x8086": ReadIntel(r, card, index); break;
-                case "0x1002": ReadAmd(r, card, index); break;
+                case "0x8086": ReadIntel(r, seen, card, index); break;
+                case "0x1002": ReadAmd(r, seen, card, index); break;
             }
         }
     }
 
-    private void ReadIntel(List<SensorReading> r, string card, string index)
+    private void ReadIntel(List<SensorReading> r, HashSet<string> seen, string card, string index)
     {
-        void Gpu(string name, string type, double? value) => Add(r, $"/gpu-intel/{index}", "Intel Graphics", "GpuIntel", name, type, value);
+        void Gpu(string name, string type, double? value) => Add(r, seen, $"/gpu-intel/{index}", "Intel Graphics", "GpuIntel", name, type, value);
 
         // Load is the work programs gave the GPU. Its RC6 sleep counter only says how long it was awake, which is far
         // higher when many programs each wake it briefly, so that's only used when the work can't be read.
@@ -163,9 +171,9 @@ internal sealed class CoreSource : ISensorSource
         catch (IOException) { return null; }
     }
 
-    private void ReadAmd(List<SensorReading> r, string card, string index)
+    private void ReadAmd(List<SensorReading> r, HashSet<string> seen, string card, string index)
     {
-        void Gpu(string name, string type, double? value) => Add(r, $"/gpu-amd/{index}", "AMD Graphics", "GpuAmd", name, type, value);
+        void Gpu(string name, string type, double? value) => Add(r, seen, $"/gpu-amd/{index}", "AMD Graphics", "GpuAmd", name, type, value);
 
         var device = Path.Combine(card, "device");
         if (Sys.Number(Path.Combine(device, "gpu_busy_percent")) is { } busy) Gpu("GPU Core", "Load", busy);
@@ -180,9 +188,9 @@ internal sealed class CoreSource : ISensorSource
         }
     }
 
-    private void ReadMemory(List<SensorReading> r)
+    private void ReadMemory(List<SensorReading> r, HashSet<string> seen)
     {
-        void Memory(string name, string type, double value) => Add(r, "/ram", "Generic Memory", "Memory", name, type, value);
+        void Memory(string name, string type, double value) => Add(r, seen, "/ram", "Generic Memory", "Memory", name, type, value);
         var (total, available) = Platform.Native.ParseMemInfo(Sys.Lines(P("proc/meminfo")));
         if (total == 0) return;
         const double gib = 1024d * 1024 * 1024;
@@ -192,14 +200,14 @@ internal sealed class CoreSource : ISensorSource
     }
 
     /// <summary>Everything in hwmon that isn't a CPU, GPU or drive: fans, voltages, battery, memory modules…</summary>
-    private void ReadOtherHwmon(List<SensorReading> r)
+    private void ReadOtherHwmon(List<SensorReading> r, HashSet<string> seen)
     {
         foreach (var dir in Sys.Dirs(P("sys/class/hwmon")))
         {
             var chip = Sys.Text(Path.Combine(dir, "name"));
             if (chip is "coretemp" or "k10temp" or "zenpower" or "nvme" or "drivetemp" or "amdgpu" or "i915" or "xe" or "") continue;
             void Board(string name, string type, double value) =>
-                Add(r, $"/motherboard/{chip}", chip, "Motherboard", name, type, value);
+                Add(r, seen, $"/motherboard/{chip}", chip, "Motherboard", name, type, value);
             foreach (var (label, value) in Temps(dir)) Board(label, "Temperature", value);
             foreach (var (prefix, type, scale) in new[] { ("fan", "Fan", 1.0), ("in", "Voltage", 1e-3), ("curr", "Current", 1e-3), ("power", "Power", 1e-6) })
                 foreach (var (label, value) in Inputs(dir, prefix)) Board(label, type, value * scale);
@@ -208,14 +216,29 @@ internal sealed class CoreSource : ISensorSource
 
     private static IEnumerable<(string Label, double Value)> Temps(string dir) => Inputs(dir, "temp").Select(t => (t.Label, t.Value / 1000));
 
-    private static IEnumerable<(string Label, double Value)> Inputs(string dir, string prefix)
+    /// <summary>Lists matching "*_input" files directly instead of probing 0..256 sequentially.</summary>
+    internal static IEnumerable<(string Label, double Value)> Inputs(string dir, string prefix)
     {
-        for (var i = 0; i <= 256; i++)
+        IEnumerable<string> files;
+        try { files = Directory.EnumerateFiles(dir, $"{prefix}*_input"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { yield break; }
+
+        var channels = new List<(int Index, string Path)>();
+        foreach (var path in files)
         {
-            if (!File.Exists(Path.Combine(dir, $"{prefix}{i}_input"))) continue;
-            if (Sys.Number(Path.Combine(dir, $"{prefix}{i}_input")) is not { } value) continue;
-            var label = Sys.Text(Path.Combine(dir, $"{prefix}{i}_label"));
-            yield return (label.Length > 0 ? label : $"{char.ToUpperInvariant(prefix[0])}{prefix[1..]} #{i}", value);
+            var name = Path.GetFileName(path);
+            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith("_input", StringComparison.Ordinal)) continue;
+            var middle = name[prefix.Length..^6];
+            if (int.TryParse(middle, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
+                channels.Add((index, path));
+        }
+        channels.Sort(static (a, b) => a.Index.CompareTo(b.Index));
+
+        foreach (var (index, path) in channels)
+        {
+            if (Sys.Number(path) is not { } value) continue;
+            var label = Sys.Text(Path.Combine(dir, $"{prefix}{index}_label"));
+            yield return (label.Length > 0 ? label : $"{char.ToUpperInvariant(prefix[0])}{prefix[1..]} #{index}", value);
         }
     }
 
@@ -238,23 +261,47 @@ internal sealed class CoreSource : ISensorSource
 
     /// <summary>
     /// NVIDIA GPUs through NVML, without keeping a laptop's GPU awake: while the kernel has it powered down it isn't
-    /// touched and reads as idle, and while it's idle it's only read now and then.
+    /// touched and reads as idle, and while it's idle NVML is closed so the driver can put it to sleep. While the GPU
+    /// is actively working, NVML stays open across reads to avoid repeated init/shutdown driver overhead.
     /// </summary>
-    private void ReadNvidia(List<SensorReading> r)
+    private void ReadNvidia(List<SensorReading> r, HashSet<string> seen)
     {
         if (!_nvml) return;
         var now = DateTime.UtcNow;
-        var asleep = _dgpu.CountsAsAsleep(NvidiaAsleep(), now);
-        if (_dgpu.ShouldRead(asleep, now) && Nvml.Init())
+        var asleep = _dgpu.CountsAsAsleep(IsNvidiaAsleep(_root), now);
+        if (asleep)
         {
-            try { _nvidia = Nvml.Devices().Select(d => (d.Name, (IReadOnlyList<(string, string, double)>)Nvml.Read(d.Device).ToList())).ToList(); }
-            finally { Nvml.Shutdown(); }
-            _dgpu.Read(now, _nvidia.SelectMany(g => g.Values).Where(v => v is ("GPU Core", "Load", _)).Select(v => (double?)v.Value).DefaultIfEmpty().Max());
+            CloseNvml();
+        }
+        else if (_dgpu.ShouldRead(asleep: false, now))
+        {
+            if (_nvmlOpen || (_nvmlOpen = Nvml.Init()))
+            {
+                try
+                {
+                    _nvidia = Nvml.Devices().Select(d => (d.Name, (IReadOnlyList<(string, string, double)>)Nvml.Read(d.Device).ToList())).ToList();
+                    _dgpu.Read(now, _nvidia.SelectMany(g => g.Values).Where(v => v is ("GPU Core", "Load", _)).Select(v => (double?)v.Value).DefaultIfEmpty().Max());
+                }
+                catch
+                {
+                    CloseNvml();
+                    throw;
+                }
+                // Release NVML as soon as the GPU goes idle so the driver can enter runtime suspend.
+                if (!_dgpu.IsBusy) CloseNvml();
+            }
         }
         if (asleep && _nvidia.Count == 0) _nvidia = SleepingGpus();
         for (var i = 0; i < _nvidia.Count; i++)
             foreach (var (name, type, value) in asleep ? Asleep(_nvidia[i].Values) : _nvidia[i].Values)
-                Add(r, $"/gpu-nvidia/{i}", _nvidia[i].Name, "GpuNvidia", name, type, value);
+                Add(r, seen, $"/gpu-nvidia/{i}", _nvidia[i].Name, "GpuNvidia", name, type, value);
+    }
+
+    private void CloseNvml()
+    {
+        if (!_nvmlOpen) return;
+        _nvmlOpen = false;
+        try { Nvml.Shutdown(); } catch { /* driver shutting down */ }
     }
 
     /// <summary>
@@ -281,11 +328,11 @@ internal sealed class CoreSource : ISensorSource
     }
 
     /// <summary>True when the kernel has an NVIDIA GPU powered down (runtime suspend). Reading this doesn't wake it.</summary>
-    private bool NvidiaAsleep() => Sys.Dirs(P("sys/bus/pci/devices"))
+    internal static bool IsNvidiaAsleep(string root = "/") => Sys.Dirs(Path.Combine(root, "sys/bus/pci/devices"))
         .Where(d => Sys.Text(Path.Combine(d, "vendor")) == "0x10de" && Sys.Text(Path.Combine(d, "class")).StartsWith("0x03", StringComparison.Ordinal))
         .Any(d => Sys.Text(Path.Combine(d, "power/runtime_status")) is "suspended" or "suspending");
 
-    public void Dispose() { }
+    public void Dispose() => CloseNvml();
 }
 
 /// <summary>NVMe/SATA temperatures (hwmon) and free space per drive.</summary>

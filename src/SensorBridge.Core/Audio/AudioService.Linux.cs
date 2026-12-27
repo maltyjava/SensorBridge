@@ -117,6 +117,8 @@ public sealed partial class AudioService(ILogger<AudioService> log) : IDisposabl
         using var limit = new CancellationTokenSource(TimeSpan.FromMilliseconds(1000));
         using var process = Process.Start(psi);
         if (process is null) return 0;
+        process.ErrorDataReceived += (_, _) => { };
+        process.BeginErrorReadLine();
         var buffer = new byte[wanted];
         var read = 0;
         try
@@ -131,7 +133,7 @@ public sealed partial class AudioService(ILogger<AudioService> log) : IDisposabl
         catch (OperationCanceledException) { }
         finally
         {
-            try { process.Kill(); } catch { /* already gone */ }
+            try { process.Kill(); process.WaitForExit(100); } catch { /* already gone */ }
         }
         float peak = 0;
         for (var i = 0; i + 4 <= read; i += 4) peak = Math.Max(peak, Math.Abs(BitConverter.ToSingle(buffer, i)));

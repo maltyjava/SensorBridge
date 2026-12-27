@@ -8,12 +8,13 @@ using Velopack.Sources;
 namespace SensorBridge.App.Services;
 
 /// <summary>Checks GitHub Releases for new versions and installs them with Velopack.</summary>
-public sealed partial class UpdateService(SettingsStore settings, ILogger<UpdateService> log) : ObservableObject
+public sealed partial class UpdateService(SettingsStore settings, ILogger<UpdateService> log) : ObservableObject, IDisposable
 {
     private UpdateManager? _manager;
     private UpdateInfo? _pending;
     private Timer? _timer;
     private readonly SemaphoreSlim _busy = new(1, 1);
+    private bool? _isInstalled;
 
     [ObservableProperty] public partial string Status { get; private set; } = "Not checked yet";
     [ObservableProperty] public partial string? AvailableVersion { get; private set; }
@@ -23,7 +24,7 @@ public sealed partial class UpdateService(SettingsStore settings, ILogger<Update
     public string CurrentVersion => AppInfo.Version;
 
     /// <summary>True when running from the Velopack installation (updates don't apply to dev builds).</summary>
-    public bool IsInstalled => new UpdateManager(new GithubSource(settings.Current.Updates.RepositoryUrl, null, false)).IsInstalled;
+    public bool IsInstalled => _isInstalled ??= new UpdateManager(new GithubSource(settings.Current.Updates.RepositoryUrl, null, false)).IsInstalled;
 
     /// <summary>Raised when an update is downloaded and the app should shut down cleanly and restart.</summary>
     public event Func<Task>? RestartRequested;
@@ -108,5 +109,12 @@ public sealed partial class UpdateService(SettingsStore settings, ILogger<Update
             IsDownloading = false;
             _busy.Release();
         }
+    }
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        _timer = null;
+        _busy.Dispose();
     }
 }

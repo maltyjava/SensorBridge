@@ -28,7 +28,7 @@ public sealed partial class HardwareMonitor : ObservableObject, IDisposable
     private int _leases;
     private Thread? _thread;
     private CancellationTokenSource? _cts;
-    private DateTime _pauseUntil;
+    private long _pauseUntilTicks;
 
     public HardwareMonitor(SettingsStore settings, PowerEvents power, ILogger<HardwareMonitor> log)
     {
@@ -43,7 +43,7 @@ public sealed partial class HardwareMonitor : ObservableObject, IDisposable
         };
         power.Resumed += () =>
         {
-            _pauseUntil = DateTime.UtcNow.AddSeconds(3);
+            Volatile.Write(ref _pauseUntilTicks, DateTime.UtcNow.AddSeconds(3).Ticks);
             if (_settings.Current.Hardware.ReopenAfterResume) RequestReopen();
         };
     }
@@ -81,7 +81,7 @@ public sealed partial class HardwareMonitor : ObservableObject, IDisposable
 
     private TimeSpan UpdateInterval => TimeSpan.FromSeconds(Math.Clamp(_settings.Current.Hardware.UpdateIntervalSeconds, 1, 60));
     private TimeSpan DriveInterval => TimeSpan.FromSeconds(Math.Clamp(_settings.Current.Hardware.DriveIntervalSeconds, 1, 600));
-    private bool Paused => DateTime.UtcNow < _pauseUntil;
+    private bool Paused => DateTime.UtcNow.Ticks < Volatile.Read(ref _pauseUntilTicks);
 
     private void StartThread()
     {
@@ -131,7 +131,7 @@ public sealed partial class HardwareMonitor : ObservableObject, IDisposable
             try
             {
                 ReportHealth(workers, now);
-                if (now >= _pauseUntil && (workers.All(w => w.HasRead) || now - started > FirstReadingWait))
+                if (now.Ticks >= Volatile.Read(ref _pauseUntilTicks) && (workers.All(w => w.HasRead) || now - started > FirstReadingWait))
                 {
                     var snapshot = BuildSnapshot(workers, now);
                     Latest = snapshot;
@@ -179,7 +179,10 @@ public sealed partial class HardwareMonitor : ObservableObject, IDisposable
         var readings = batches.SelectMany(b => b.Readings).ToList();
         var drives = batches.SelectMany(b => b.Drives).ToList();
         var (total, available) = Native.PhysicalMemory();
-        var mapped = LegacySensorMapper.Map(new LegacySensorMapper.Inputs(readings, drives, total, available, Native.CpuUsagePercent()));
+        var hasCpuLoad = readings.Any(r => r.HardwareType == "Cpu" && r.Type == "Load" && r.Value is { } v && !float.IsNaN(v)
+            && r.Name.Contains("total", StringComparison.OrdinalIgnoreCase));
+        var fallbackLoad = hasCpuLoad ? 0 : Native.CpuUsagePercent();
+        var mapped = LegacySensorMapper.Map(new LegacySensorMapper.Inputs(readings, drives, total, available, fallbackLoad));
         return new HardwareSnapshot(readings, mapped.Cpu, mapped.Gpu, mapped.CpuTemperature, now);
     }
 
