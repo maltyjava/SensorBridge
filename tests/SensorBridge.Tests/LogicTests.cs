@@ -59,6 +59,21 @@ public class CpuLimitTrackerTests
         t.Observe(new(45, 45));
         Assert.Equal(new CpuLimits(85, 60), t.Target(new(60, 60), pl1IsManaged: true));
     }
+
+    [Fact]
+    public void Effective_limits_report_the_lowest_domain()
+    {
+        Assert.Null(PowerProfileFeature.EffectiveLimits([]));
+        Assert.Equal(new CpuLimits(55, 80), PowerProfileFeature.EffectiveLimits([new(120, 120), new(55, 80)]));
+    }
+
+    [Fact]
+    public void Built_in_fan_curves_reject_reserved_names()
+    {
+        var s = new AppSettings();
+        s.LaptopFans.Curves.Add(new FanCurveEntry { Name = "Auto", Points = "40:40, 80:100" });
+        Assert.Contains(s.Validate(), e => e.Contains("Built-in fans"));
+    }
 }
 
 public class FanCurveTests

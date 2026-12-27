@@ -297,8 +297,10 @@ public class PowerLimitTests
     public void The_helper_accepts_only_the_levels_and_reads_back_what_it_set()
     {
         var helper = OmenGpu.Helper;
-        Assert.StartsWith("#!/bin/sh\n# sensorbridge-gpu-power ", helper);
-        Assert.Contains("    get) ;;\n    min) WANT=\"00 00\" ;;\n    med) WANT=\"01 00\" ;;\n    max) WANT=\"01 01\" ;;\n    *) ", helper);
+        Assert.StartsWith("#!/bin/sh\n# sensorbridge-gpu-power 2", helper);
+        Assert.Contains("    get) ;;\n    min) WANT=\"00 00\"; WANT_NUM=\"0 0\" ;;\n    med) WANT=\"01 00\"; WANT_NUM=\"1 0\" ;;\n    max) WANT=\"01 01\"; WANT_NUM=\"1 1\" ;;\n    actualize) ACTUALIZE=1 ;;\n    *) ", helper);
+        Assert.Contains("query 29000000 0000ffff 1", helper);
+        Assert.Contains("[ \"$CTGP $PPAB\" != \"$WANT_NUM\" ]", helper);
         Assert.Equal(2 * 128 - 8, helper.Split("PAD=")[1].Split('\n')[0].Length);
     }
 
@@ -309,7 +311,10 @@ public class PowerLimitTests
         var script = HardwareAccess.Script(0x374A, 0xB101, gpu: true);
         Assert.Contains($"<<'HELPER'\n{OmenGpu.Helper.TrimEnd('\n')}\nHELPER\n", script);
         Assert.Contains($"action.lookup(\"program\") == \"{OmenGpu.HelperPath}\" && subject.user == \"$USER_NAME\"", script);
+        Assert.Contains("KERNEL==\"intel-rapl*\"", script);
         Assert.Contains("constraint_0_power_limit_uw", script);
+        Assert.Contains("SUBSYSTEM==\"hwmon\", ATTR{name}==\"hp\"", script);
+        Assert.Contains("trap 'rm -f \"$ACPI_LOG\"' EXIT", script);
         Assert.Contains("acpi_call-dkms ${KERNEL_PKG:+\"$KERNEL_PKG-headers\"}", script);
         Assert.StartsWith("set -e\n", script);
         Assert.Contains("\ncd /\n", script);
@@ -435,5 +440,69 @@ public class DrmClientTests
         var before = DrmClients.Parse(xe, "0000:00:02.0").ToDictionary(x => x.Key, x => x.Counter);
         var after = DrmClients.Parse(xe.Replace("\t1000", "\t1250").Replace("\t5000", "\t6000"), "0000:00:02.0").ToDictionary(x => x.Key, x => x.Counter);
         Assert.Equal(25, DrmClients.Load(before, after, 2), 6);
+    }
+}
+
+public class LaptopFanTests
+{
+    [Fact]
+    public void Finds_hp_hwmon_and_reads_and_writes_pwm_modes()
+    {
+        var root = Directory.CreateTempSubdirectory("sb-fan").FullName;
+        try
+        {
+            var other = Directory.CreateDirectory(Path.Combine(root, "hwmon0")).FullName;
+            File.WriteAllText(Path.Combine(other, "name"), "coretemp\n");
+
+            var hp = Directory.CreateDirectory(Path.Combine(root, "hwmon7")).FullName;
+            File.WriteAllText(Path.Combine(hp, "name"), "hp\n");
+            File.WriteAllText(Path.Combine(hp, "pwm1_enable"), "2\n");
+            File.WriteAllText(Path.Combine(hp, "pwm1"), "144\n");
+            File.WriteAllText(Path.Combine(hp, "pwm2"), "153\n");
+            File.WriteAllText(Path.Combine(hp, "fan1_input"), "3400\n");
+            File.WriteAllText(Path.Combine(hp, "fan2_input"), "3600\n");
+
+            Assert.Equal(hp, LaptopFan.FindDirectory(root));
+            Assert.True(LaptopFan.IsSupported(root));
+            Assert.True(LaptopFan.CanWrite(root));
+
+            var state = LaptopFan.Read(hp)!;
+            Assert.Equal(LaptopFanControlMode.Auto, state.Mode);
+            Assert.Equal([3400, 3600], state.Rpm);
+            Assert.Equal(58, state.Percent);
+
+            LaptopFan.SetManualPercent(hp, 80);
+            Assert.Equal("1", File.ReadAllText(Path.Combine(hp, "pwm1_enable")));
+            Assert.Equal("204", File.ReadAllText(Path.Combine(hp, "pwm1")));
+            Assert.Equal("204", File.ReadAllText(Path.Combine(hp, "pwm2")));
+            Assert.Equal(LaptopFanControlMode.Manual, LaptopFan.Read(hp)!.Mode);
+
+            LaptopFan.SetMax(hp);
+            Assert.Equal("0", File.ReadAllText(Path.Combine(hp, "pwm1_enable")));
+            Assert.Equal(100, LaptopFan.Read(hp)!.Percent);
+
+            LaptopFan.SetAuto(hp);
+            Assert.Equal("2", File.ReadAllText(Path.Combine(hp, "pwm1_enable")));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void Hwmon_inputs_are_enumerated_in_numeric_order()
+    {
+        var dir = Directory.CreateTempSubdirectory("sb-hwmon").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "temp10_input"), "60000\n");
+            File.WriteAllText(Path.Combine(dir, "temp2_input"), "50000\n");
+            File.WriteAllText(Path.Combine(dir, "temp1_input"), "55000\n");
+            File.WriteAllText(Path.Combine(dir, "temp1_label"), "Package id 0\n");
+            File.WriteAllText(Path.Combine(dir, "temp46_input"), "48000\n");
+
+            var inputs = CoreSource.Inputs(dir, "temp").ToList();
+            Assert.Equal(["Package id 0", "Temp #2", "Temp #10", "Temp #46"], inputs.Select(i => i.Label));
+            Assert.Equal([55000, 50000, 60000, 48000], inputs.Select(i => i.Value));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 }

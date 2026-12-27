@@ -7,6 +7,7 @@ namespace SensorBridge.Core.Settings;
 public sealed class RuntimeState
 {
     public CoolerMemory Cooler { get; set; } = new();
+    public LaptopFanMemory LaptopFans { get; set; } = new();
 
     /// <summary>Discovery topics published last run, so removed entities can be cleaned up in Home Assistant.</summary>
     public List<string> PublishedDiscoveryTopics { get; set; } = [];
@@ -37,6 +38,13 @@ public sealed class CoolerMemory
     public bool IsOn { get; set; }
     public string Preset { get; set; } = "Manual";
     public int ManualSpeed { get; set; } = 30;
+}
+
+public sealed class LaptopFanMemory
+{
+    public bool HasValue { get; set; }
+    public string Preset { get; set; } = "Balanced";
+    public int ManualSpeed { get; set; } = 60;
 }
 
 public sealed class RuntimeStateStore(ILogger<RuntimeStateStore> log)

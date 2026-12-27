@@ -12,6 +12,10 @@ public static class PowerProfiles
 
     public const string Unavailable = "Windows didn't report a power mode.";
 
+    public static bool NeedsEcResync => false;
+
+    public static Task<string?> ResyncAsync(string profile) => Task.FromResult<string?>(null);
+
     public static Task<string?> GetAsync() =>
         Task.FromResult(Native.GetPowerOverlay() is { } overlay ? overlay.ToString("D") : null);
 

@@ -14,8 +14,11 @@ public static class HardwareAccess
 
     /// <summary>False when the PC has RAPL power counters this user can't read.</summary>
     public static bool CanReadCpuPower => !Directory.Exists("/sys/class/powercap")
-        || Directory.GetDirectories("/sys/class/powercap", "intel-rapl:*")
+        || Directory.GetDirectories("/sys/class/powercap", "intel-rapl*")
             .Select(d => Path.Combine(d, "energy_uj")).Where(File.Exists).All(CanRead);
+
+    /// <summary>False when built-in laptop PWM fans exist but this user can't change them.</summary>
+    public static bool CanControlLaptopFans => LaptopFan.CanWrite();
 
     /// <summary>False when the cooler is plugged in but can't be opened.</summary>
     public static bool CanUseCooler(int vendorId, int productId)
@@ -70,13 +73,14 @@ public static class HardwareAccess
         case "$PKEXEC_UID" in ''|*[!0-9]*) echo "run this with pkexec" >&2; exit 1;; esac
         cat > {{RulesFile}} <<RULES
         # Installed by SensorBridge. Delete this file to undo.
-        KERNEL=="hidraw*", ATTRS{idVendor}=="{{vendorId:x4}}", ATTRS{idProduct}=="{{productId:x4}}", TAG+="uaccess", OWNER="$PKEXEC_UID", MODE="0600"
-        ACTION=="add", SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", RUN+="/bin/chown $PKEXEC_UID /sys%p/energy_uj"
-        ACTION=="add", SUBSYSTEM=="powercap", ATTR{name}=="package-*", RUN+="/bin/chown $PKEXEC_UID /sys%p/constraint_0_power_limit_uw /sys%p/constraint_1_power_limit_uw"
+        ACTION=="add|change", KERNEL=="hidraw*", ATTRS{idVendor}=="{{vendorId:x4}}", ATTRS{idProduct}=="{{productId:x4}}", TAG+="uaccess", OWNER="$PKEXEC_UID", MODE="0600"
+        ACTION=="add|change", SUBSYSTEM=="powercap", KERNEL=="intel-rapl*", RUN+="/bin/chown $PKEXEC_UID /sys%p/energy_uj"
+        ACTION=="add|change", SUBSYSTEM=="powercap", ATTR{name}=="package-*", RUN+="/bin/chown $PKEXEC_UID /sys%p/constraint_0_power_limit_uw /sys%p/constraint_1_power_limit_uw"
+        ACTION=="add|change", SUBSYSTEM=="hwmon", ATTR{name}=="hp", RUN+="/bin/sh -c 'for f in /sys%p/pwm*; do [ -e \"\$f\" ] && /bin/chown $PKEXEC_UID \"\$f\"; done'"
         RULES
         {{(gpu ? GpuScript : "")}}
         udevadm control --reload
-        udevadm trigger --action=add --subsystem-match=powercap --subsystem-match=hidraw
+        udevadm trigger --action=add --subsystem-match=powercap --subsystem-match=hidraw --subsystem-match=hwmon
         udevadm settle --timeout=10
         {{(gpu ? GpuCheck : "")}}
         """;
@@ -107,6 +111,7 @@ public static class HardwareAccess
         chmod 0644 {{OmenGpu.PolkitRule}}
         # acpi_call as DKMS, built for the running kernel (distro packages of the built module only suit stock kernels).
         ACPI_LOG=$(mktemp)
+        trap 'rm -f "$ACPI_LOG"' EXIT
         if ! modinfo acpi_call >/dev/null 2>&1; then
             KERNEL_RELEASE=$(uname -r)
             if command -v pacman >/dev/null 2>&1; then

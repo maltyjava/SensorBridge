@@ -46,6 +46,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IPageViewModel
             new("media", "Media", "How 'Media Playing' is detected.", s => s.Media),
             new("idle", "Idle detection", "When you count as active.", s => s.Idle),
             new("powerprofile", "Power mode", "Power modes offered in Home Assistant.", s => s.PowerProfiles),
+            .. OperatingSystem.IsWindows()
+                ? Array.Empty<SettingsSection>()
+                : [new SettingsSection("laptopfans", "Built-in fans", "Built-in laptop fan curves and startup mode (Linux hwmon PWM).", s => s.LaptopFans)],
             new("pcpower", "PC power", "Sleep, hibernate, restart and shutdown behaviour.", s => s.PcPower),
             new("streaming", "Game streaming", "How an active Sunshine stream is detected.", s => s.Streaming),
             new("awaymode", "Away mode", "What away mode switches to.", s => s.AwayMode),

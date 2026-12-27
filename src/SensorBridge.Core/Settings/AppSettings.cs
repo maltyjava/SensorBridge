@@ -28,6 +28,7 @@ public sealed class AppSettings
     public AwayModeSettings AwayMode { get; set; } = new();
     public SqmSettings Sqm { get; set; } = new();
     public CoolerSettings Cooler { get; set; } = new();
+    public LaptopFanSettings LaptopFans { get; set; } = new();
 
     /// <summary>Brings settings saved by an older version up to date. Returns true if anything changed.</summary>
     public bool Migrate()
@@ -71,6 +72,16 @@ public sealed class AppSettings
                 yield return "Cooler: curve names must be non-empty and cannot be 'Manual'.";
             if (!Cooling.FanCurve.TryParse(curve.Points, out _, out var error))
                 yield return $"Cooler: curve '{curve.Name}' is invalid: {error}";
+        }
+        foreach (var curve in LaptopFans.Curves)
+        {
+            if (string.IsNullOrWhiteSpace(curve.Name)
+                || curve.Name.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+                || curve.Name.Equals("Max", StringComparison.OrdinalIgnoreCase)
+                || curve.Name.Equals("Manual", StringComparison.OrdinalIgnoreCase))
+                yield return "Built-in fans: curve names must be non-empty and cannot be 'Auto', 'Max' or 'Manual'.";
+            if (!Cooling.FanCurve.TryParse(curve.Points, out _, out var error))
+                yield return $"Built-in fans: curve '{curve.Name}' is invalid: {error}";
         }
         if (!HexId.TryParse(Cooler.VendorId, out _) || !HexId.TryParse(Cooler.ProductId, out _))
             yield return "Cooler: vendor and product IDs must be hex values such as 0x374A.";
@@ -539,6 +550,45 @@ public sealed class CoolerSettings : FeatureSettings
         get => null;
         set { if (value == false) ResumeBehavior = CoolerResume.KeepDeviceState; }
     }
+}
+
+public enum LaptopFanStartup { [Description("Restore last mode")] RestoreLast, [Description("BIOS Auto")] Auto, [Description("Start the default preset")] StartPreset }
+
+public sealed class LaptopFanSettings : FeatureSettings
+{
+    public LaptopFanSettings() => Enabled = !OperatingSystem.IsWindows();
+
+    [Setting("Fan curves", Order = 1, Description = "Points are temperature:speed pairs, e.g. '50:35, 75:70, 90:100'. Each curve becomes a preset."), OnlyOn(OnlyOn.Linux)]
+    public List<FanCurveEntry> Curves { get; set; } =
+    [
+        new() { Name = "Quiet", Points = "0:20, 55:30, 70:45, 80:65, 90:85, 95:100" },
+        new() { Name = "Balanced", Points = "0:25, 50:35, 65:50, 75:65, 85:85, 92:100" },
+        new() { Name = "Performance", Points = "0:35, 50:45, 60:60, 70:75, 80:90, 88:100" },
+    ];
+
+    [Setting("Smooth between curve points", Order = 2, Description = "Blends fan speed smoothly between curve points."), OnlyOn(OnlyOn.Linux)]
+    public bool InterpolateCurve { get; set; } = true;
+
+    [Setting("Temperature source", Order = 3), OnlyOn(OnlyOn.Linux)]
+    public CoolerTemperatureSource TemperatureSource { get; set; } = CoolerTemperatureSource.Hottest;
+
+    [Setting("Curve update interval (seconds)", Order = 4, Min = 1, Max = 60), OnlyOn(OnlyOn.Linux)]
+    public int CurveIntervalSeconds { get; set; } = 2;
+
+    [Setting("Temperature samples to average", Order = 5, Min = 1, Max = 60), OnlyOn(OnlyOn.Linux)]
+    public int TemperatureSamples { get; set; } = 3;
+
+    [Setting("Hysteresis (°C)", Order = 6, Min = 0, Max = 20, Description = "Fans ramp up immediately but only slow down once the temperature drops this far."), OnlyOn(OnlyOn.Linux)]
+    public double HysteresisCelsius { get; set; } = 3;
+
+    [Setting("Default manual speed (%)", Order = 7, Min = 1, Max = 100), OnlyOn(OnlyOn.Linux)]
+    public int DefaultManualSpeed { get; set; } = 60;
+
+    [Setting("On startup", Order = 8), OnlyOn(OnlyOn.Linux)]
+    public LaptopFanStartup StartupBehavior { get; set; } = LaptopFanStartup.RestoreLast;
+
+    [Setting("Default preset", Order = 9, Description = "Used on first launch and when 'On startup' is set to 'Start the default preset'."), Choices(ChoiceSources.LaptopFanPresets), OnlyOn(OnlyOn.Linux)]
+    public string StartupPreset { get; set; } = "Balanced";
 }
 
 public sealed class FanCurveEntry

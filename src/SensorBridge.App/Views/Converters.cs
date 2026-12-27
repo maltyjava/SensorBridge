@@ -50,3 +50,17 @@ public sealed class CoolerSummary : IMultiValueConverter
         return values.ElementAtOrDefault(2) is true ? $"{temp} · fan {values.ElementAtOrDefault(3)}%" : $"{temp} · off";
     }
 }
+
+/// <summary>Shows the built-in laptop fans state as "76°C · 3400 / 3600 RPM · 56%".</summary>
+public sealed class LaptopFansSummary : IMultiValueConverter
+{
+    public object Convert(IList<object?> values, Type targetType, object? parameter, CultureInfo culture)
+    {
+        var parts = new List<string>();
+        if (values.ElementAtOrDefault(0) is double t) parts.Add($"{t:0}°C");
+        var rpms = new[] { values.ElementAtOrDefault(1), values.ElementAtOrDefault(2) }.OfType<int>().ToList();
+        if (rpms.Count > 0) parts.Add(string.Join(" / ", rpms) + " RPM");
+        if (values.ElementAtOrDefault(3) is int pct) parts.Add($"{pct}%");
+        return parts.Count > 0 ? string.Join(" · ", parts) : "Waiting for readings…";
+    }
+}

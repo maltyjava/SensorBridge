@@ -205,6 +205,29 @@
                     </StackPanel>
                 </Border>
 
+                <Border Classes="card" IsVisible="{Binding ShowLaptopFans}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <Path Classes="icon" Data="{Binding Source=fan, Converter={StaticResource Icon}}" Margin="0,0,10,0" />
+                            <TextBlock Text="Built-in fans" Classes="sub" FontSize="15" />
+                        </DockPanel>
+                        <TextBlock Classes="caption" Margin="0,0,0,12">
+                            <TextBlock.Text>
+                                <MultiBinding Converter="{StaticResource LaptopFansSummary}">
+                                    <Binding Path="LaptopFans.Temperature" /><Binding Path="LaptopFans.Fan1Rpm" /><Binding Path="LaptopFans.Fan2Rpm" /><Binding Path="LaptopFans.Speed" />
+                                </MultiBinding>
+                            </TextBlock.Text>
+                        </TextBlock>
+                        <ItemsControl ItemsSource="{Binding LaptopFanTiles}" ItemsPanel="{StaticResource Wrap}" ItemTemplate="{StaticResource ChoiceTile}" />
+                        <DockPanel Margin="0,4,0,0">
+                            <TextBlock DockPanel.Dock="Right" Width="44" TextAlignment="Right" VerticalAlignment="Center" Text="{Binding LaptopFanSpeed, StringFormat='{}{0:0}%'}" />
+                            <Slider Minimum="0" Maximum="100" Value="{Binding LaptopFanSpeed}" ToolTip.Tip="Setting a speed switches to Manual (0% returns to Auto)" />
+                        </DockPanel>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding LaptopFans.StatusMessage}" Foreground="#D29922" Margin="0,8,0,0"
+                                   IsVisible="{Binding LaptopFans.StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                </Border>
+
                 <Border Classes="card" IsVisible="{Binding Cooler.IsRunning}">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,4">

@@ -218,6 +218,7 @@ public partial class App : Application
         AddFeature<DisplayFeature>(s);
         AddFeature<AwayModeFeature>(s);
         AddFeature<PowerProfileFeature>(s);
+        AddFeature<LaptopFansFeature>(s);
         AddFeature<CoolerFeature>(s);
         AddFeature<MediaFeature>(s);
         AddFeature<IdleFeature>(s);

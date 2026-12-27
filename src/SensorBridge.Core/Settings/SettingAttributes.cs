@@ -38,6 +38,7 @@ public static class ChoiceSources
     public const string OptionalDisplays = "optionalDisplays";
     public const string AudioSinks = "audioSinks";
     public const string CoolerPresets = "coolerPresets";
+    public const string LaptopFanPresets = "laptopFanPresets";
     public const string GpuPowerLevels = "gpuPowerLevels";
 }
 

@@ -18,6 +18,7 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
 
     /// <summary>The power-profiles-daemon profile GPU power was last applied for; null to apply it on the next poll.</summary>
     private string? _gpuAppliedFor;
+    private bool _resyncProfile;
     private string? _gpuProblem;
     private DateTime _gpuFailedAt;
     private string? _cpuProblem;
@@ -70,6 +71,7 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
         HasCpuLimit = CpuPowerLimit.Domains().Count > 0;
         HasOneCpuLimit = HasCpuLimit && CpuPowerLimit.Pl1IsManaged;
         _gpuAppliedFor = null;
+        _resyncProfile = PowerProfiles.NeedsEcResync;
         _gpuProblem = _cpuProblem = null;
         ShowSettings();
         Context.Power.Resumed += OnResumed;
@@ -88,8 +90,12 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
     private void RememberOmenMon(string path) => Context.Runtime.Update(r => r.OmenMonPath = path);
 #endif
 
-    /// <summary>The firmware may reset GPU power while asleep, so it's set again on the next poll.</summary>
-    private void OnResumed() => _gpuAppliedFor = null;
+    /// <summary>The firmware may reset GPU power and EC thermal policy while asleep, so both are re-applied on the next poll.</summary>
+    private void OnResumed()
+    {
+        _gpuAppliedFor = null;
+        _resyncProfile = PowerProfiles.NeedsEcResync;
+    }
 
     /// <summary>GPU and CPU power settings change without a restart: they are applied on the spot.</summary>
     public override bool TryApplyLive(AppSettings old, AppSettings now)
@@ -126,6 +132,20 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
     public async Task RefreshAsync(bool immediate = false)
     {
         var current = await PowerProfiles.GetAsync();
+        if (current is not null && _resyncProfile)
+        {
+            _resyncProfile = false;
+            if (current == "performance")
+            {
+                Log.LogInformation("Re-syncing HP firmware thermal policy for performance mode");
+                if (await PowerProfiles.ResyncAsync(current) is { } resyncError)
+                    Log.LogWarning("Could not re-sync power mode: {Error}", resyncError);
+                if (await OmenGpu.ActualizeCpuPowerAsync() is { } actError)
+                    Log.LogDebug("CPU PL1/PL2 actualization skipped: {Error}", actError);
+                current = await PowerProfiles.GetAsync() ?? current;
+                _gpuAppliedFor = null;
+            }
+        }
         CurrentProfile = current is null
             ? "unknown"
             : Settings.Profiles.FirstOrDefault(p => PowerProfiles.Resolve(p.Guid) == current)?.Name ?? current;
@@ -222,14 +242,24 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
                     else Log.LogInformation("CPU power limit on {Domain} set to {Wanted} (was {Now})", Path.GetFileName(domain), wanted, now);
                 }
                 catch (UnauthorizedAccessException) { problem = "The CPU power limit needs access: use Grant access on the dashboard."; }
-                catch (IOException ex) { problem = $"The CPU power limit couldn't be set: {ex.Message}"; }
+                catch (IOException ex)
+                {
+                    if (CpuPowerLimit.Read(domain) is { } after && after != now) tracker.Wrote(after);
+                    problem = $"The CPU power limit couldn't be set: {ex.Message}";
+                }
             }
             if (problem is not null && problem != _cpuProblem) Log.LogWarning("{Problem}", problem);
             _cpuProblem = problem;
         }
 
-        CpuLimitsNow = domains.Count > 0 && CpuPowerLimit.Read(domains[0]) is { } limits ? DescribeCpuLimits(limits, HasOneCpuLimit) : "";
+        var readings = domains.Select(CpuPowerLimit.Read).OfType<CpuLimits>().ToList();
+        CpuLimitsNow = EffectiveLimits(readings) is { } limits ? DescribeCpuLimits(limits, HasOneCpuLimit) : "";
     }
+
+    /// <summary>Intel enforces the lower of MSR and MMIO RAPL, so report the effective minimum across domains.</summary>
+    internal static CpuLimits? EffectiveLimits(IReadOnlyList<CpuLimits> readings) => readings.Count == 0
+        ? null
+        : new CpuLimits(readings.Min(l => l.Pl1), readings.Min(l => l.Pl2));
 
     internal static string DescribeCpuLimits(CpuLimits now, bool pl1IsManaged) => !pl1IsManaged
         ? $"Now {now}"
@@ -261,6 +291,7 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
             return;
         }
         var wanted = PowerProfiles.Resolve(profile.Guid);
+        _resyncProfile = false;
         if (await PowerProfiles.SetAsync(wanted) is { } error)
             Log.LogError("Power mode {Name} was refused: {Error}", name, error);
         else if (await SettledAsync(wanted) is { } other)
@@ -271,6 +302,8 @@ public sealed partial class PowerProfileFeature(FeatureContext context) : Featur
             await PowerProfiles.SetAsync(wanted);
             if (await SettledAsync(wanted) is { } still) Log.LogWarning("Power mode {Name} didn't stick: it is {Other}", name, still);
         }
+        if (wanted == "performance" && await OmenGpu.ActualizeCpuPowerAsync() is { } actError)
+            Log.LogDebug("CPU PL1/PL2 actualization skipped: {Error}", actError);
         await RefreshAsync(immediate: true);
     });
 

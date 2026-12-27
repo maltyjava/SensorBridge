@@ -38,6 +38,9 @@ public static class OmenGpu
 
     public static Task<(GpuPowerState? State, string? Error)> SetAsync(string level) => RunAsync(level);
 
+    /// <summary>Only HP OMEN Linux systems need WMI 0x29 PL1/PL2 actualization.</summary>
+    public static Task<string?> ActualizeCpuPowerAsync() => Task.FromResult<string?>(null);
+
     private static async Task<(GpuPowerState? State, string? Error)> RunAsync(string? level)
     {
         var exe = OmenMonCli.FindExecutable(ConfiguredPath, RememberedPath);

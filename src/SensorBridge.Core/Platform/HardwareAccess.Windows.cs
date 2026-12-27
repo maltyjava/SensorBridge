@@ -26,6 +26,9 @@ public static class HardwareAccess
     /// <summary>Windows lets every user open the cooler.</summary>
     public static bool CanUseCooler(int vendorId, int productId) => true;
 
+    /// <summary>Built-in hwmon fan control is Linux-only.</summary>
+    public static bool CanControlLaptopFans => true;
+
     /// <summary>Installs or updates PawnIO. Returns null on success, else why it didn't work.</summary>
     public static async Task<string?> GrantAsync(int vendorId, int productId)
     {

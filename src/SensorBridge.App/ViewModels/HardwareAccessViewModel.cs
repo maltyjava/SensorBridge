@@ -18,11 +18,12 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
     [ObservableProperty] public partial bool NeedsCooler { get; private set; }
     [ObservableProperty] public partial bool NeedsGpuPower { get; private set; }
     [ObservableProperty] public partial bool NeedsCpuLimit { get; private set; }
+    [ObservableProperty] public partial bool NeedsLaptopFans { get; private set; }
     [ObservableProperty] public partial bool IsBusy { get; private set; }
     [ObservableProperty] public partial string? Error { get; private set; }
 
     public bool PromptDismissed => state.Read(s => s.HardwareAccessPromptDismissed);
-    public bool ShowBanner => NeedsCpuPower || NeedsCooler || NeedsGpuPower || NeedsCpuLimit;
+    public bool ShowBanner => NeedsCpuPower || NeedsCooler || NeedsGpuPower || NeedsCpuLimit || NeedsLaptopFans;
     public string Title => HardwareAccess.NeedsRestart ? "Restart SensorBridge to use PawnIO"
         : OperatingSystem.IsWindows() ? "CPU temperature needs the PawnIO driver"
         : "SensorBridge needs access to some hardware";
@@ -39,6 +40,7 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
         .. NeedsCpuPower ? ["CPU power"] : Array.Empty<string>(),
         .. NeedsCpuLimit ? ["the CPU power limit"] : Array.Empty<string>(),
         .. NeedsGpuPower ? ["GPU power"] : Array.Empty<string>(),
+        .. NeedsLaptopFans ? ["the built-in laptop fans"] : Array.Empty<string>(),
         .. NeedsCooler ? ["the laptop cooler"] : Array.Empty<string>(),
     ];
 
@@ -52,17 +54,19 @@ public sealed partial class HardwareAccessViewModel(SettingsStore settings, Runt
     {
         var s = settings.Current;
         var (vendor, product) = CoolerIds;
-        var (power, cooler, cpuLimit, gpu) = await Task.Run(() => (
+        var (power, cooler, cpuLimit, gpu, laptopFans) = await Task.Run(() => (
             s.Hardware.Enabled && s.Hardware.Cpu && !HardwareAccess.CanReadCpuPower,
             s.Cooler.Enabled && !HardwareAccess.CanUseCooler(vendor, product),
             s.PowerProfiles.Enabled && s.PowerProfiles.CpuLimitEnabled && !CpuPowerLimit.CanWrite(),
-            s.PowerProfiles.Enabled && OmenGpu.NeedsAccess));
+            s.PowerProfiles.Enabled && OmenGpu.NeedsAccess,
+            s.LaptopFans.Enabled && !HardwareAccess.CanControlLaptopFans));
         Ui.Post(() =>
         {
             NeedsCpuPower = power;
             NeedsCooler = cooler;
             NeedsCpuLimit = cpuLimit;
             NeedsGpuPower = gpu;
+            NeedsLaptopFans = laptopFans;
             OnPropertyChanged(nameof(ShowBanner));
             OnPropertyChanged(nameof(Message));
             OnPropertyChanged(nameof(Title));

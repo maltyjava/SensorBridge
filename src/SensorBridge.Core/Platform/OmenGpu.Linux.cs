@@ -70,6 +70,14 @@ public static class OmenGpu
     public static Task<(GpuPowerState? State, string? Error)> SetAsync(string level) =>
         Argument(level) is { } arg ? RunAsync(arg) : Task.FromResult<(GpuPowerState?, string?)>((null, $"Unknown GPU power level '{level}'"));
 
+    /// <summary>Triggers HP WMI CPU PL1/PL2 actualization (query 0x29) so the EC applies full power limits.</summary>
+    public static async Task<string?> ActualizeCpuPowerAsync()
+    {
+        if (!IsHelperInstalled) return null;
+        var result = await Shell.RunAsync("pkexec", ["--disable-internal-agent", HelperPath, "actualize"], TimeSpan.FromSeconds(15));
+        return result.Ok ? null : result.Message;
+    }
+
     private static async Task<(GpuPowerState? State, string? Error)> RunAsync(string arg)
     {
         if (!IsHelperInstalled) return (null, "GPU power needs access: use Grant access on the dashboard.");

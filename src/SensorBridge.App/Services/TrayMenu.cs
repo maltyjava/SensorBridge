@@ -63,6 +63,7 @@ public sealed class TrayMenu : IDisposable
         if (e.PropertyName is nameof(IFeature.State) or nameof(DisplayFeature.ActiveDisplay) or nameof(DisplayFeature.Options)
             or nameof(AudioFeature.CurrentSink) or nameof(AudioFeature.SinkNames)
             or nameof(PowerProfileFeature.CurrentProfile) or nameof(PowerProfileFeature.ProfileNames)
+            or nameof(LaptopFansFeature.HasFans) or nameof(LaptopFansFeature.Preset) or nameof(LaptopFansFeature.PresetNames)
             or nameof(PcPowerFeature.CanSleep) or nameof(PcPowerFeature.CanHibernate)
             or nameof(CoolerFeature.IsOn) or nameof(CoolerFeature.Preset) or nameof(CoolerFeature.PresetNames))
             Ui.Post(_rebuild.Start);
@@ -110,6 +111,10 @@ public sealed class TrayMenu : IDisposable
         var power = _host.Get<PowerProfileFeature>();
         if (power.IsRunning)
             items.Add(Submenu("Power mode", power.ProfileNames.Select(o => Item(o, o == power.CurrentProfile, () => power.SelectAsync(o)))));
+
+        var laptopFans = _host.Get<LaptopFansFeature>();
+        if (laptopFans.IsRunning && laptopFans.HasFans)
+            items.Add(Submenu("Built-in fans", laptopFans.PresetNames.Select(p => Item(p, laptopFans.Preset == p, () => laptopFans.SetPresetAsync(p)))));
 
         var cooler = _host.Get<CoolerFeature>();
         if (cooler.IsRunning)

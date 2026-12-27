@@ -104,6 +104,7 @@ public sealed partial class DashboardViewModel : ObservableObject
     private readonly SettingsStore _settings;
     private readonly Debouncer _volume = new(TimeSpan.FromMilliseconds(250));
     private readonly Debouncer _speed = new(TimeSpan.FromMilliseconds(400));
+    private readonly Debouncer _laptopFanSpeed = new(TimeSpan.FromMilliseconds(400));
     private readonly Debouncer _pl1 = new(TimeSpan.FromMilliseconds(800));
     private readonly Debouncer _pl2 = new(TimeSpan.FromMilliseconds(800));
     private int _syncing;
@@ -119,6 +120,7 @@ public sealed partial class DashboardViewModel : ObservableObject
         Displays = host.Get<DisplayFeature>();
         Audio = host.Get<AudioFeature>();
         Power = host.Get<PowerProfileFeature>();
+        LaptopFans = host.Get<LaptopFansFeature>();
         Cooler = host.Get<CoolerFeature>();
         Away = host.Get<AwayModeFeature>();
         Sqm = host.Get<SqmFeature>();
@@ -165,6 +167,11 @@ public sealed partial class DashboardViewModel : ObservableObject
         Watch(Power, nameof(PowerProfileFeature.CpuLimitOn), () => Sync(() => CpuLimitOn = Power.CpuLimitOn));
         Watch(Power, nameof(PowerProfileFeature.CpuPl1), () => Sync(() => CpuPl1 = Power.CpuPl1));
         Watch(Power, nameof(PowerProfileFeature.CpuPl2), () => Sync(() => CpuPl2 = Power.CpuPl2));
+        Watch(LaptopFans, nameof(LaptopFansFeature.PresetNames), SyncLaptopFans);
+        Watch(LaptopFans, nameof(LaptopFansFeature.Preset), SyncLaptopFans);
+        Watch(LaptopFans, nameof(LaptopFansFeature.Speed), () => Sync(() => LaptopFanSpeed = LaptopFans.Speed));
+        Watch(LaptopFans, nameof(LaptopFansFeature.HasFans), () => OnPropertyChanged(nameof(ShowLaptopFans)));
+        Watch(LaptopFans, nameof(IFeature.State), () => OnPropertyChanged(nameof(ShowLaptopFans)));
         Watch(Cooler, nameof(CoolerFeature.PresetNames), SyncCooler);
         Watch(Cooler, nameof(CoolerFeature.Preset), SyncCooler);
         Watch(Cooler, nameof(CoolerFeature.IsOn), () => Sync(() => CoolerOn = Cooler.IsOn));
@@ -184,6 +191,7 @@ public sealed partial class DashboardViewModel : ObservableObject
     public DisplayFeature Displays { get; }
     public AudioFeature Audio { get; }
     public PowerProfileFeature Power { get; }
+    public LaptopFansFeature LaptopFans { get; }
     public CoolerFeature Cooler { get; }
     public AwayModeFeature Away { get; }
     public SqmFeature Sqm { get; }
@@ -203,9 +211,12 @@ public sealed partial class DashboardViewModel : ObservableObject
     public ObservableCollection<ChoiceTile> SinkTiles { get; } = [];
     public ObservableCollection<ChoiceTile> ProfileTiles { get; } = [];
     public ObservableCollection<ChoiceTile> GpuTiles { get; } = [];
+    public ObservableCollection<ChoiceTile> LaptopFanTiles { get; } = [];
     public ObservableCollection<ChoiceTile> CoolerTiles { get; } = [];
 
     public string DeviceName => _settings.Current.Mqtt.DeviceName;
+
+    public bool ShowLaptopFans => LaptopFans.IsRunning && LaptopFans.HasFans;
 
     public string ConnectionText => Bridge.InPowerTransition ? "Offline for sleep/shutdown" : Mqtt.StatusText;
 
@@ -218,6 +229,7 @@ public sealed partial class DashboardViewModel : ObservableObject
     [ObservableProperty] public partial decimal? CpuPl2 { get; set; }
     [ObservableProperty] public partial bool CoolerOn { get; set; }
     [ObservableProperty] public partial double CoolerSpeed { get; set; } = 30;
+    [ObservableProperty] public partial double LaptopFanSpeed { get; set; } = 60;
     [ObservableProperty] public partial bool AwayOn { get; set; }
     [ObservableProperty] public partial bool SqmOn { get; set; }
 
@@ -328,6 +340,14 @@ public sealed partial class DashboardViewModel : ObservableObject
         { ToolTip = level + (level == OmenMon.BasePower ? " (lowest)" : level == OmenMon.ExtraPower ? " (custom TGP)" : " (custom TGP and Dynamic Boost)") },
         level => level == Power.GpuPower);
 
+    private void SyncLaptopFans() => SyncTiles(LaptopFanTiles, LaptopFans.PresetNames,
+        name => new ChoiceTile(name, name, name == LaptopFansFeature.Manual ? "manual" : name == LaptopFansFeature.Max ? "performance" : "fan", tile =>
+        {
+            SelectOnly(LaptopFanTiles, tile);
+            return LaptopFans.SetPresetAsync(tile.Key);
+        }),
+        name => name == LaptopFans.Preset);
+
     private void SyncCooler() => SyncTiles(CoolerTiles, Cooler.PresetNames,
         name => new ChoiceTile(name, name, name == CoolerFeature.Manual ? "manual" : "fan", tile =>
         {
@@ -384,6 +404,11 @@ public sealed partial class DashboardViewModel : ObservableObject
     partial void OnCoolerSpeedChanged(double value)
     {
         if (FromUser) _speed.Run(() => Cooler.SetSpeedAsync((int)Math.Round(value)), "Cooler speed");
+    }
+
+    partial void OnLaptopFanSpeedChanged(double value)
+    {
+        if (FromUser) _laptopFanSpeed.Run(() => LaptopFans.SetSpeedAsync((int)Math.Round(value)), "Built-in fan speed");
     }
 
     partial void OnAwayOnChanged(bool value)

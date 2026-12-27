@@ -39,6 +39,7 @@
             <views:EqualsText x:Key="EqualsText" />
             <views:StateToBrush x:Key="StateToBrush" />
             <views:CoolerSummary x:Key="CoolerSummary" />
+            <views:LaptopFansSummary x:Key="LaptopFansSummary" />
             <views:IconConverter x:Key="Icon" />
         </ResourceDictionary>
     </Application.Resources>
