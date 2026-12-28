@@ -1093,3 +1093,54 @@ public class LayoutAndUiTests
     public void Power_profile_icons_match_windows_guids_and_linux_names(string name, string? guid, string expected) =>
         Assert.Equal(expected, SensorBridge.App.ViewModels.DashboardViewModel.ProfileIconFor(name, guid));
 }
+
+public class MqttNotificationGuardTests
+{
+    private static readonly DateTime T0 = new(2026, 12, 28, 13, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Brief_outage_does_not_notify()
+    {
+        var g = new SensorBridge.App.Services.MqttNotificationGuard();
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0);
+        Assert.False(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddSeconds(30)));
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Connected, T0.AddSeconds(45));
+        Assert.False(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Connected, T0.AddSeconds(70)));
+    }
+
+    [Fact]
+    public void Sustained_outage_notifies_only_once_across_retries_and_flaps()
+    {
+        var g = new SensorBridge.App.Services.MqttNotificationGuard();
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0);
+        Assert.False(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddSeconds(59)));
+        Assert.True(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddSeconds(60)));
+
+        // Retrying (Connecting -> Error) must never notify again
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Connecting, T0.AddMinutes(2));
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddMinutes(2).AddSeconds(2));
+        Assert.False(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddMinutes(5)));
+
+        // Brief flap (connected for 5s then dropped) must still not re-notify even after cooldown
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Connected, T0.AddHours(2));
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddHours(2).AddSeconds(5));
+        Assert.False(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddHours(2).AddMinutes(2)));
+    }
+
+    [Fact]
+    public void Notifies_again_only_after_stable_connection_and_cooldown()
+    {
+        var g = new SensorBridge.App.Services.MqttNotificationGuard();
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0);
+        Assert.True(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddMinutes(1)));
+
+        // Stably connected for 10 minutes, then fails within 1h cooldown -> suppressed
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Connected, T0.AddMinutes(5));
+        g.OnStateChanged(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddMinutes(15));
+        Assert.False(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddMinutes(20)));
+
+        // After 1h cooldown, a new sustained outage notifies once
+        Assert.True(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddHours(1).AddMinutes(2)));
+        Assert.False(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddHours(1).AddMinutes(5)));
+    }
+}

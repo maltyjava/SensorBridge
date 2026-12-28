@@ -130,10 +130,14 @@ public sealed class GeneralSettings
     [Setting("Show tray notifications", Order = 4)]
     public bool ShowNotifications { get; set; } = true;
 
-    [Setting("Theme", Order = 5)]
+    [Setting("Notify on MQTT connection errors", Order = 5,
+        Description = "Show a notification if MQTT stays unreachable for a minute. Off by default; status is always shown in the app and tray menu.")]
+    public bool NotifyOnMqttErrors { get; set; }
+
+    [Setting("Theme", Order = 6)]
     public AppTheme Theme { get; set; } = AppTheme.System;
 
-    [Setting("Log level", Order = 6)]
+    [Setting("Log level", Order = 7)]
     public LogVerbosity LogLevel { get; set; } = LogVerbosity.Information;
 }
 

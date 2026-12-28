@@ -149,6 +149,9 @@ public sealed partial class MqttConnection : ObservableObject
     private async Task RunAsync(CancellationToken ct)
     {
         var backoff = TimeSpan.FromSeconds(1);
+        var connectFailures = 0;
+        string? lastConnectError = null;
+        string? lastFlapError = null;
         while (!ct.IsCancellationRequested)
         {
             var settings = _settings.Current.Mqtt;
@@ -172,7 +175,9 @@ public sealed partial class MqttConnection : ObservableObject
                 return Task.CompletedTask;
             };
 
-            SetState(MqttConnectionState.Connecting, $"Connecting to {settings.Host}:{settings.Port}…");
+            // Keep Error state across retries so the UI and tray don't oscillate Connecting ↔ Error on every backoff tick.
+            if (State != MqttConnectionState.Error)
+                SetState(MqttConnectionState.Connecting, $"Connecting to {settings.Host}:{settings.Port}…");
             try
             {
                 await client.ConnectAsync(BuildOptions(settings), ct);
@@ -186,9 +191,15 @@ public sealed partial class MqttConnection : ObservableObject
             {
                 client.Dispose();
                 var connectError = ex.InnerException?.Message ?? ex.Message;
+                connectFailures++;
                 SetState(MqttConnectionState.Error, $"Can't connect to {settings.Host}:{settings.Port}: {connectError}");
-                _log.LogWarning("MQTT connect to {Host}:{Port} failed: {Reason}. Retrying in {Delay}s",
-                    settings.Host, settings.Port, connectError, (int)backoff.TotalSeconds);
+                if (connectFailures == 1 || connectError != lastConnectError || connectFailures % 30 == 0)
+                    _log.LogWarning("MQTT connect to {Host}:{Port} failed ({Count}x): {Reason}. Retrying in {Delay}s",
+                        settings.Host, settings.Port, connectFailures, connectError, (int)backoff.TotalSeconds);
+                else
+                    _log.LogDebug("MQTT connect to {Host}:{Port} failed ({Count}x): {Reason}. Retrying in {Delay}s",
+                        settings.Host, settings.Port, connectFailures, connectError, (int)backoff.TotalSeconds);
+                lastConnectError = connectError;
                 if (!await DelayAsync(backoff, ct)) return;
                 backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 60));
                 continue;
@@ -197,6 +208,8 @@ public sealed partial class MqttConnection : ObservableObject
             var connectedAt = DateTime.UtcNow;
             _client = client;
             backoff = TimeSpan.FromSeconds(1);
+            connectFailures = 0;
+            lastConnectError = null;
             SetState(MqttConnectionState.Connected, $"Connected to {settings.Host}:{settings.Port}");
             _log.LogInformation("MQTT connected to {Host}:{Port} as {ClientId}", settings.Host, settings.Port, settings.EffectiveClientId);
 
@@ -223,6 +236,7 @@ public sealed partial class MqttConnection : ObservableObject
             var takenOver = flapping && settings.Protocol == MqttProtocol.V311;
             if (lost?.Reason == MqttClientDisconnectReason.SessionTakenOver)
             {
+                lastFlapError = null;
                 SetState(MqttConnectionState.Disconnected, $"Another PC is connected as '{settings.EffectiveClientId}'. This one takes over again when you use it.");
                 _log.LogInformation("Another PC connected as {ClientId}; staying offline until this one is used", settings.EffectiveClientId);
                 if (!await WaitUntilUsedAsync(ct)) return;
@@ -231,8 +245,11 @@ public sealed partial class MqttConnection : ObservableObject
             if (!takenOver && flapping)
             {
                 delay = TimeSpan.FromSeconds(30);
-                SetState(MqttConnectionState.Error, $"The broker keeps closing the connection ({reason})");
-                _log.LogError("The MQTT broker keeps closing the connection: {Reason}", reason);
+                var message = $"The broker keeps closing the connection ({reason})";
+                SetState(MqttConnectionState.Error, message);
+                if (lastFlapError != message) _log.LogError("The MQTT broker keeps closing the connection: {Reason}", reason);
+                else _log.LogDebug("The MQTT broker keeps closing the connection: {Reason}", reason);
+                lastFlapError = message;
             }
             else if (takenOver)
             {
@@ -240,10 +257,13 @@ public sealed partial class MqttConnection : ObservableObject
                 var message = $"Another MQTT client using the ID '{settings.EffectiveClientId}' keeps taking over the connection. " +
                               "Make sure only one copy of SensorBridge (or anything else with that client ID) is running.";
                 SetState(MqttConnectionState.Error, message);
-                _log.LogError("{Message}", message);
+                if (lastFlapError != message) _log.LogError("{Message}", message);
+                else _log.LogDebug("{Message}", message);
+                lastFlapError = message;
             }
             else
             {
+                lastFlapError = null;
                 SetState(MqttConnectionState.Disconnected, $"Disconnected ({reason}), reconnecting…");
                 _log.LogWarning("MQTT disconnected: {Reason}", reason);
             }

@@ -22,7 +22,9 @@ public sealed class TrayMenu : IDisposable
     private readonly ILogger<TrayMenu> _log;
     private readonly TrayIcon _icon;
     private readonly DispatcherTimer _rebuild = new() { Interval = TimeSpan.FromMilliseconds(300) };
-    private MqttConnectionState _lastState;
+    private readonly DispatcherTimer _mqttAlertTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+    private readonly MqttNotificationGuard _mqttAlert = new();
+    private string? _notifiedUpdateVersion;
 
     public TrayMenu(FeatureHost host, MqttConnection mqtt, AutostartService autostart, UpdateService updates, SettingsStore settings, ILogger<TrayMenu> log)
     {
@@ -41,6 +43,7 @@ public sealed class TrayMenu : IDisposable
             _rebuild.Stop();
             Rebuild();
         };
+        _mqttAlertTimer.Tick += (_, _) => CheckMqttNotification();
 
         foreach (var feature in host.Features) feature.PropertyChanged += OnFeatureChanged;
         mqtt.PropertyChanged += (_, e) => Ui.Post(() =>
@@ -51,8 +54,11 @@ public sealed class TrayMenu : IDisposable
         updates.PropertyChanged += (_, e) => Ui.Post(() =>
         {
             if (e.PropertyName != nameof(UpdateService.AvailableVersion)) return;
-            if (updates.AvailableVersion is { } v)
+            if (updates.AvailableVersion is { } v && v != _notifiedUpdateVersion)
+            {
+                _notifiedUpdateVersion = v;
                 Notify("Update available", $"SensorBridge {v} is ready to install. Open SensorBridge → About to update.");
+            }
             _rebuild.Start();
         });
     }
@@ -86,9 +92,34 @@ public sealed class TrayMenu : IDisposable
     private void OnConnectionChanged()
     {
         var state = _mqtt.State;
-        if (state == MqttConnectionState.Error && _lastState != MqttConnectionState.Error)
+        _mqttAlert.OnStateChanged(state, DateTime.UtcNow);
+        if (state == MqttConnectionState.Error)
+        {
+            if (!_mqttAlertTimer.IsEnabled) _mqttAlertTimer.Start();
+            CheckMqttNotification();
+        }
+        else if (state is MqttConnectionState.Connected or MqttConnectionState.Disabled)
+        {
+            _mqttAlertTimer.Stop();
+        }
+    }
+
+    private void CheckMqttNotification()
+    {
+        var now = DateTime.UtcNow;
+        if (_mqtt.State != MqttConnectionState.Error)
+        {
+            _mqttAlertTimer.Stop();
+            return;
+        }
+        if (!_settings.Current.General.NotifyOnMqttErrors) return;
+        // Skip popups while the user is already looking at SensorBridge (e.g. configuring MQTT).
+        if (App.Current.Window is { IsVisible: true, IsActive: true }) return;
+        if (_mqttAlert.ShouldNotify(_mqtt.State, now))
+        {
             Notify("SensorBridge can't reach MQTT", _mqtt.StatusText);
-        _lastState = state;
+            _mqttAlertTimer.Stop();
+        }
     }
 
     private void Rebuild()
@@ -208,5 +239,68 @@ public sealed class TrayMenu : IDisposable
         return item;
     }
 
-    public void Dispose() => _rebuild.Stop();
+    public void Dispose()
+    {
+        _rebuild.Stop();
+        _mqttAlertTimer.Stop();
+    }
+}
+
+/// <summary>
+/// Prevents MQTT outage notification spam: waits for a sustained outage (60s), fires at most once per outage,
+/// ignores brief flaps (&lt;30s connected), and enforces a cooldown (1h) between alerts.
+/// </summary>
+public sealed class MqttNotificationGuard
+{
+    public static readonly TimeSpan OutageGrace = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan StableConnection = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan Cooldown = TimeSpan.FromHours(1);
+
+    private DateTime? _errorSince;
+    private DateTime? _connectedSince;
+    private DateTime? _lastNotifiedAt;
+    private bool _notifiedForOutage;
+
+    public void OnStateChanged(MqttConnectionState state, DateTime now)
+    {
+        switch (state)
+        {
+            case MqttConnectionState.Connected:
+                _connectedSince ??= now;
+                _errorSince = null;
+                break;
+            case MqttConnectionState.Disabled:
+                _connectedSince = null;
+                _errorSince = null;
+                _notifiedForOutage = false;
+                break;
+            case MqttConnectionState.Error:
+                // Only treat this as a fresh outage if MQTT was stably connected before failing.
+                if (_connectedSince is { } c && now - c >= StableConnection)
+                    _notifiedForOutage = false;
+                _connectedSince = null;
+                _errorSince ??= now;
+                break;
+            default:
+                // Connecting / Disconnected during reconnect retries: preserve outage tracking.
+                if (_connectedSince is { } since && now - since >= StableConnection)
+                    _notifiedForOutage = false;
+                _connectedSince = null;
+                break;
+        }
+    }
+
+    public bool ShouldNotify(MqttConnectionState currentState, DateTime now)
+    {
+        if (currentState != MqttConnectionState.Error || _notifiedForOutage || _errorSince is not { } since)
+            return false;
+        if (now - since < OutageGrace)
+            return false;
+        if (_lastNotifiedAt is { } last && now - last < Cooldown)
+            return false;
+
+        _notifiedForOutage = true;
+        _lastNotifiedAt = now;
+        return true;
+    }
 }
