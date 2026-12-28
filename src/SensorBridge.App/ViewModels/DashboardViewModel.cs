@@ -123,6 +123,7 @@ public sealed partial class DashboardViewModel : ObservableObject
         LaptopFans = host.Get<LaptopFansFeature>();
         Cooler = host.Get<CoolerFeature>();
         Away = host.Get<AwayModeFeature>();
+        KeepAwake = host.Get<KeepAwakeFeature>();
         Sqm = host.Get<SqmFeature>();
         Pc = host.Get<PcPowerFeature>();
         Media = host.Get<MediaFeature>();
@@ -177,6 +178,7 @@ public sealed partial class DashboardViewModel : ObservableObject
         Watch(Cooler, nameof(CoolerFeature.IsOn), () => Sync(() => CoolerOn = Cooler.IsOn));
         Watch(Cooler, nameof(CoolerFeature.Speed), () => Sync(() => { if (Cooler.Speed > 0) CoolerSpeed = Cooler.Speed; }));
         Watch(Away, nameof(AwayModeFeature.IsOn), () => Sync(() => AwayOn = Away.IsOn));
+        Watch(KeepAwake, nameof(KeepAwakeFeature.IsOn), () => Sync(() => KeepAwakeOn = KeepAwake.IsOn));
         Watch(Sqm, nameof(SqmFeature.IsOn), () => Sync(() => SqmOn = Sqm.IsOn == true));
         Watch(mqtt, nameof(MqttConnection.State), () => OnPropertyChanged(nameof(ConnectionText)));
         Watch(mqtt, nameof(MqttConnection.StatusText), () => OnPropertyChanged(nameof(ConnectionText)));
@@ -194,6 +196,7 @@ public sealed partial class DashboardViewModel : ObservableObject
     public LaptopFansFeature LaptopFans { get; }
     public CoolerFeature Cooler { get; }
     public AwayModeFeature Away { get; }
+    public KeepAwakeFeature KeepAwake { get; }
     public SqmFeature Sqm { get; }
     public PcPowerFeature Pc { get; }
     public MediaFeature Media { get; }
@@ -231,6 +234,7 @@ public sealed partial class DashboardViewModel : ObservableObject
     [ObservableProperty] public partial double CoolerSpeed { get; set; } = 30;
     [ObservableProperty] public partial double LaptopFanSpeed { get; set; } = 60;
     [ObservableProperty] public partial bool AwayOn { get; set; }
+    [ObservableProperty] public partial bool KeepAwakeOn { get; set; }
     [ObservableProperty] public partial bool SqmOn { get; set; }
 
     private bool FromUser => _syncing == 0;
@@ -414,6 +418,11 @@ public sealed partial class DashboardViewModel : ObservableObject
     partial void OnAwayOnChanged(bool value)
     {
         if (FromUser && value != Away.IsOn) Ui.Fire(() => Away.SetAsync(value), "Away mode");
+    }
+
+    partial void OnKeepAwakeOnChanged(bool value)
+    {
+        if (FromUser && value != KeepAwake.IsOn) Ui.Fire(() => KeepAwake.SetAsync(value), "Keep awake");
     }
 
     partial void OnSqmOnChanged(bool value)

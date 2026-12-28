@@ -18,6 +18,9 @@ public sealed class RuntimeState
     /// <summary>The user chose "Don't ask again" on the startup prompt for hardware access.</summary>
     public bool HardwareAccessPromptDismissed { get; set; }
 
+    /// <summary>Whether Keep awake was on last time it was toggled (restored when KeepAwake.RestoreOnStartup is enabled).</summary>
+    public bool KeepAwake { get; set; }
+
     /// <summary>The main window's size and place when it was last closed or hidden.</summary>
     public WindowPlacement? Window { get; set; }
 }

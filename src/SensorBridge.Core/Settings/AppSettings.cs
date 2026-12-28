@@ -24,6 +24,7 @@ public sealed class AppSettings
     public IdleSettings Idle { get; set; } = new();
     public PowerProfileSettings PowerProfiles { get; set; } = new();
     public PcPowerSettings PcPower { get; set; } = new();
+    public KeepAwakeSettings KeepAwake { get; set; } = new();
     public StreamingSettings Streaming { get; set; } = new();
     public AwayModeSettings AwayMode { get; set; } = new();
     public SqmSettings Sqm { get; set; } = new();
@@ -428,22 +429,39 @@ public sealed class PcPowerSettings : FeatureSettings
     public int HibernateRecoverySeconds { get; set; } = 45;
 }
 
+public sealed class KeepAwakeSettings : FeatureSettings
+{
+    [Setting("Keep screen on", Order = 1,
+        Description = "Also stops the display from turning off while Keep awake is on.",
+        WindowsDescription = "Also stops the display from turning off while Keep awake is on. Recommended on Modern Standby laptops, which enter standby when the screen turns off.")]
+    public bool KeepScreenOn { get; set; } = true;
+
+    [Setting("Remember across restarts", Order = 2,
+        Description = "Restores Keep awake when SensorBridge starts again.")]
+    public bool RestoreOnStartup { get; set; }
+}
+
 public sealed class StreamingSettings : FeatureSettings
 {
     [Setting("Streaming processes", Order = 1, Description = "Streaming is also Active while any of these processes run (one per line).",
         WindowsDescription = "Streaming is also Active while any of these processes run (one per line, without .exe).")]
     public List<string> ProcessNames { get; set; } = ["sunshine_wgc_capture"];
 
-    [Setting("Sunshine video port", Order = 1, Min = 0, Max = 65535, Description = "Sunshine only uses this UDP port while someone is streaming (its base port + 9). 0 = don't check.")]
+    [Setting("Sunshine HTTP port", Order = 2, Min = 0, Max = 65535,
+        Description = "Queries http://127.0.0.1:<port>/serverinfo on Sunshine, Apollo or Butterpollo to check whether a session is active. 0 = don't check.")]
+    public int HttpPort { get; set; } = 47989;
+
+    [Setting("Sunshine video port", Order = 3, Min = 0, Max = 65535,
+        Description = "Fallback UDP port check when the HTTP port isn't reachable (base port + 9). 0 = don't check.")]
     public int VideoPort { get; set; } = 47998;
 
-    [Setting("Grace period after remote ON (seconds)", Order = 2, Min = 0, Max = 600)]
+    [Setting("Grace period after remote ON (seconds)", Order = 4, Min = 0, Max = 600)]
     public int GraceSeconds { get; set; } = 30;
 
-    [Setting("Auto-clear remote ON after (seconds)", Order = 3, Min = 0, Max = 3600)]
+    [Setting("Auto-clear remote ON after (seconds)", Order = 5, Min = 0, Max = 3600)]
     public int WatchdogSeconds { get; set; } = 60;
 
-    [Setting("Poll interval (seconds)", Order = 4, Min = 1, Max = 60)]
+    [Setting("Poll interval (seconds)", Order = 6, Min = 1, Max = 60)]
     public int PollIntervalSeconds { get; set; } = 8;
 }
 

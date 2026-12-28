@@ -991,3 +991,51 @@ public class MonitorNameCacheTests
         Assert.Equal(2, _asked);
     }
 }
+
+public class StreamingServerInfoTests
+{
+    [Fact]
+    public void Idle_serverinfo_reports_not_streaming()
+    {
+        const string xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <root status_code="200">
+              <currentgame>0</currentgame>
+              <state>SUNSHINE_SERVER_FREE</state>
+              <RustHostSessionCount>0</RustHostSessionCount>
+              <RustHostApplicationActive>0</RustHostApplicationActive>
+            </root>
+            """;
+        Assert.Equal(false, StreamingFeature.ParseServerInfo(xml));
+    }
+
+    [Theory]
+    [InlineData("<root><state>SUNSHINE_SERVER_BUSY</state><currentgame>0</currentgame></root>")]
+    [InlineData("<root><state>MJ_SERVER_BUSY</state><currentgame>0</currentgame></root>")]
+    [InlineData("<root><state>SUNSHINE_SERVER_FREE</state><currentgame>881448767</currentgame></root>")]
+    [InlineData("<root><state>SUNSHINE_SERVER_FREE</state><currentgame>0</currentgame><RustHostSessionCount>1</RustHostSessionCount></root>")]
+    [InlineData("<root><state>SUNSHINE_SERVER_FREE</state><currentgame>0</currentgame><RustHostApplicationActive>1</RustHostApplicationActive></root>")]
+    public void Active_serverinfo_reports_streaming(string xml) =>
+        Assert.Equal(true, StreamingFeature.ParseServerInfo(xml));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<html>not xml or serverinfo</html>")]
+    [InlineData("<root status_code=\"200\"><hostname>PC</hostname></root>")]
+    public void Unrecognised_payload_returns_null_so_udp_fallback_can_run(string xml) =>
+        Assert.Null(StreamingFeature.ParseServerInfo(xml));
+}
+
+public class KeepAwakeEntityTests
+{
+    [Fact]
+    public void Keep_awake_switch_is_announced_to_home_assistant()
+    {
+        var graph = TestSupport.BuildFeatures(new AppSettings());
+        var entity = graph.Features.SelectMany(f => f.DescribeEntities()).Single(e => e.ObjectId == "keep_awake");
+        var config = Discovery.BuildConfig(graph.Settings.Current.Mqtt, entity);
+        Assert.Equal("Keep Awake", config["name"]!.GetValue<string>());
+        Assert.Equal("sensor_bridge/my_pc/control/keep_awake/set", config["command_topic"]!.GetValue<string>());
+        Assert.Equal("sensor_bridge/my_pc/control/keep_awake/state", config["state_topic"]!.GetValue<string>());
+    }
+}

@@ -230,3 +230,19 @@ public class OmenMonGpuPowerTests
     public void A_missing_configured_path_is_not_replaced_by_another_copy() =>
         Assert.Null(OmenMonCli.FindExecutable(@"C:\does\not\exist\OmenMon.exe", ""));
 }
+
+public class KeepAwakeWindowsTests
+{
+    [Fact]
+    public void Power_request_toggles_cleanly()
+    {
+        using var keepAwake = new KeepAwakeLock(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        Assert.False(keepAwake.IsActive);
+        keepAwake.Set(true, keepScreenOn: true);
+        Assert.True(keepAwake.IsActive);
+        keepAwake.Set(true, keepScreenOn: false);
+        Assert.True(keepAwake.IsActive);
+        keepAwake.Set(false, keepScreenOn: false);
+        Assert.False(keepAwake.IsActive);
+    }
+}

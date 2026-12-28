@@ -86,6 +86,7 @@ internal static class TestSupport
             new PowerProfileFeature(context),
             new LaptopFansFeature(context, monitor),
             new PcPowerFeature(context),
+            new KeepAwakeFeature(context),
             new StreamingFeature(context),
             new SqmFeature(context),
             new CoolerFeature(context, monitor),

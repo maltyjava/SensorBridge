@@ -50,7 +50,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IPageViewModel
                 ? Array.Empty<SettingsSection>()
                 : [new SettingsSection("laptopfans", "Built-in fans", "Built-in laptop fan curves and startup mode (Linux hwmon PWM).", s => s.LaptopFans)],
             new("pcpower", "PC power", "Sleep, hibernate, restart and shutdown behaviour.", s => s.PcPower),
-            new("streaming", "Game streaming", "How an active Sunshine stream is detected.", s => s.Streaming),
+            new("keepawake", "Keep awake", "Prevent the PC from sleeping automatically.", s => s.KeepAwake),
+            new("streaming", "Game streaming", "How an active Sunshine, Apollo or Butterpollo stream is detected.", s => s.Streaming),
             new("awaymode", "Away mode", "What away mode switches to.", s => s.AwayMode),
             new("sqm", "Router SQM", "SSH commands for Smart Queue Management on an OpenWrt router.", s => s.Sqm),
             new("cooler", "Laptop cooler", "Llano V12 Ultra cooler, fan curves and startup behaviour.", s => s.Cooler),

@@ -280,6 +280,14 @@
                                 <TextBlock Classes="caption" Text="Switches to the away display and audio output and locks display and audio changes." />
                             </StackPanel>
                         </DockPanel>
+                        <DockPanel IsVisible="{Binding KeepAwake.IsRunning}">
+                            <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding KeepAwakeOn}" />
+                            <Path Classes="icon" Data="{Binding Source=awake, Converter={StaticResource Icon}}" Margin="0,0,12,0" VerticalAlignment="Top" />
+                            <StackPanel>
+                                <TextBlock Text="Keep awake" Classes="sub" />
+                                <TextBlock Classes="caption" Text="Prevents the PC from going to sleep automatically." />
+                            </StackPanel>
+                        </DockPanel>
                         <DockPanel IsVisible="{Binding Sqm.IsRunning}">
                             <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding SqmOn}" />
                             <Path Classes="icon" Data="{Binding Source=globe, Converter={StaticResource Icon}}" Margin="0,0,12,0" VerticalAlignment="Top" />

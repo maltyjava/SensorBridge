@@ -138,6 +138,10 @@ public sealed class TrayMenu : IDisposable
         if (away.IsRunning)
             items.Add(Item("Away mode", away.IsOn, () => away.SetAsync(!away.IsOn)));
 
+        var keepAwake = _host.Get<KeepAwakeFeature>();
+        if (keepAwake.IsRunning)
+            items.Add(Item("Keep awake", keepAwake.IsOn, () => keepAwake.SetAsync(!keepAwake.IsOn)));
+
         var pc = _host.Get<PcPowerFeature>();
         if (pc.IsRunning)
         {

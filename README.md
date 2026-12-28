@@ -7,7 +7,7 @@ PC sensors and controls for Home Assistant over MQTT, for Windows and Linux, in 
 - **Audio**: default playback device, volume and mute.
 - **Laptop cooler** (Llano V12 Ultra): on/off, speed and temperature-driven presets with hysteresis. Remembers its state across restarts and sleep, and turns off when the PC shuts down or (if you choose) sleeps, including Modern Standby.
 - **Built-in laptop fans** (Linux): Auto, Max, Manual speed and temperature-driven fan curves with hysteresis through the kernel's `hwmon` PWM interface (such as `hp-wmi` on HP OMEN laptops), automatically restoring BIOS Auto on sleep, shutdown, stop or sensor loss.
-- **Power mode**, with GPU power on HP OMEN laptops, **PC power** (sleep, hibernate, restart, shutdown, cancel, lock), **idle detection**, **media playing** (with title/artist/app), **game streaming** (Sunshine), **away mode** and **router SQM** (OpenWrt over SSH).
+- **Power mode**, with GPU power on HP OMEN laptops, **PC power** (sleep, hibernate, restart, shutdown, cancel, lock), **keep awake**, **idle detection**, **media playing** (with title/artist/app), **game streaming** (Sunshine / Apollo / Butterpollo), **away mode** and **router SQM** (OpenWrt over SSH).
 - Home Assistant discovery: entities appear automatically. Topics, entity IDs and payloads are the same on both systems and identical to SensorBridge 1.x, so a dual-boot PC can use one device ID, and existing dashboards and automations keep working.
 - Automatic updates from GitHub Releases. Each release has both the Windows and the Linux packages.
 
@@ -20,7 +20,8 @@ PC sensors and controls for Home Assistant over MQTT, for Windows and Linux, in 
 | Idle detection | Last input time | Wayland `ext-idle-notify`, Mutter (GNOME) or `xprintidle` (X11) |
 | Power mode | Windows 11 power mode; GPU power through [OmenMon](https://github.com/seakyy/OmenMon-Reborn); CPU PL1/PL2 through the PawnIO driver | power-profiles-daemon; GPU power through HP's firmware (acpi_call); CPU PL1/PL2 through powercap |
 | PC power, sleep and resume | Windows power APIs | systemd-logind |
-| Game streaming | Sunshine's UDP video port (47998), and/or process names | The same |
+| Keep awake | Windows power request (`PowerSetRequest`) | `systemd-inhibit` |
+| Game streaming | Sunshine / Apollo / Butterpollo `/serverinfo` HTTP endpoint (47989), UDP video port (47998) fallback, and/or process names | The same |
 | Start at sign-in | Task Scheduler task (elevated, no UAC prompt) | systemd user service |
 | Secrets | DPAPI | A key in `secret.key` beside `settings.json`, readable only by you |
 
@@ -88,7 +89,7 @@ To use two PCs as the same device in Home Assistant, give them the same **Device
 
 ## Using it
 
-- **Tray icon**: quick controls for display, audio, power mode, cooler, SQM, away mode and PC power. Double-click to open the window.
+- **Tray icon**: quick controls for display, audio, power mode, cooler, SQM, away mode, keep awake and PC power. Double-click to open the window.
 - **Dashboard**: live sensor values and all controls.
 - **Features**: turn whole features on or off. Disabling one makes its entities unavailable in Home Assistant; *Settings → MQTT → Remove unavailable entities* deletes them.
 - **Settings**: every option, generated from the settings model. Settings that only mean something on the other system are hidden. Use **Move up** and **Move down** to order a list: the display, audio and cooler preset drop-downs in Home Assistant follow that order. For displays it is also the priority: when one is switched on while Multiple is off, only the highest one stays on.

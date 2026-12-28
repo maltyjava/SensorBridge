@@ -506,3 +506,14 @@ public class LaptopFanTests
         finally { Directory.Delete(dir, recursive: true); }
     }
 }
+
+public class KeepAwakeLinuxTests
+{
+    [Fact]
+    public void Inhibitor_arguments_include_idle_when_keeping_screen_on()
+    {
+        Assert.Contains("--what=sleep:idle", KeepAwakeLock.Arguments(keepScreenOn: true));
+        Assert.Contains("--what=sleep", KeepAwakeLock.Arguments(keepScreenOn: false));
+        Assert.Equal("cat", KeepAwakeLock.Arguments(keepScreenOn: true)[^1]);
+    }
+}

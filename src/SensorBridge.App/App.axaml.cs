@@ -224,6 +224,7 @@ public partial class App : Application
         AddFeature<IdleFeature>(s);
         AddFeature<StreamingFeature>(s);
         AddFeature<PcPowerFeature>(s);
+        AddFeature<KeepAwakeFeature>(s);
         AddFeature<SqmFeature>(s);
         s.AddSingleton<FeatureHost>();
 
