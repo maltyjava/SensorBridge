@@ -1039,3 +1039,57 @@ public class KeepAwakeEntityTests
         Assert.Equal("sensor_bridge/my_pc/control/keep_awake/state", config["state_topic"]!.GetValue<string>());
     }
 }
+
+public class LayoutAndUiTests
+{
+    [Fact]
+    public void Auto_grid_fills_full_width_and_clamps_to_item_count()
+    {
+        var (cols6, width6) = SensorBridge.App.Views.AutoGridPanel.ComputeColumns(1300, visibleCount: 11, minColumnWidth: 205, maxColumns: 0, columnSpacing: 12);
+        Assert.Equal(6, cols6);
+        Assert.Equal(1300, cols6 * width6 + (cols6 - 1) * 12, 6);
+
+        var (cols3, width3) = SensorBridge.App.Views.AutoGridPanel.ComputeColumns(500, visibleCount: 3, minColumnWidth: 92, maxColumns: 0, columnSpacing: 8);
+        Assert.Equal(3, cols3);
+        Assert.Equal(500, cols3 * width3 + (cols3 - 1) * 8, 6);
+
+        var (colsMax, widthMax) = SensorBridge.App.Views.AutoGridPanel.ComputeColumns(500, visibleCount: 6, minColumnWidth: 94, maxColumns: 3, columnSpacing: 8);
+        Assert.Equal(3, colsMax);
+        Assert.Equal(500, colsMax * widthMax + (colsMax - 1) * 8, 6);
+    }
+
+    [Fact]
+    public void Masonry_packs_cards_into_shortest_columns_without_gaps()
+    {
+        double[] heights = [330, 240, 220, 210, 125, 110];
+        var (bounds, totalHeight) = SensorBridge.App.Views.MasonryPanel.ComputeLayout(heights, width: 1200, minColumnWidth: 360, maxColumns: 3, columnSpacing: 14, rowSpacing: 14);
+        Assert.Equal(6, bounds.Length);
+        // First 3 items sit at y=0 in columns 0, 1, 2
+        Assert.Equal(0, bounds[0].Y);
+        Assert.Equal(0, bounds[1].Y);
+        Assert.Equal(0, bounds[2].Y);
+        // 4th item (210) goes under shortest col (col 2, y = 220 + 14 = 234)
+        Assert.Equal(bounds[2].X, bounds[3].X);
+        Assert.Equal(234, bounds[3].Y);
+        // 5th item (125) goes under col 1 (y = 240 + 14 = 254)
+        Assert.Equal(bounds[1].X, bounds[4].X);
+        Assert.Equal(254, bounds[4].Y);
+        // 6th item (110) goes under col 0 (y = 330 + 14 = 344)
+        Assert.Equal(bounds[0].X, bounds[5].X);
+        Assert.Equal(344, bounds[5].Y);
+        Assert.Equal(454, totalHeight);
+        // Rightmost column aligns flush with full width
+        Assert.Equal(1200, bounds[2].Right, 6);
+    }
+
+    [Theory]
+    [InlineData("Performance", "ded574b5-45a0-4f42-8737-46345c09c238", "performance")]
+    [InlineData("Balanced", "00000000-0000-0000-0000-000000000000", "balanced")]
+    [InlineData("Eco", "961cc777-2547-4f9d-8174-7d86181b8a7a", "eco")]
+    [InlineData("Custom", "performance", "performance")]
+    [InlineData("Custom", "power-saver", "eco")]
+    [InlineData("Turbo", null, "performance")]
+    [InlineData("Quiet", null, "eco")]
+    public void Power_profile_icons_match_windows_guids_and_linux_names(string name, string? guid, string expected) =>
+        Assert.Equal(expected, SensorBridge.App.ViewModels.DashboardViewModel.ProfileIconFor(name, guid));
+}

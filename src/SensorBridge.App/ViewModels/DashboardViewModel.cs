@@ -154,7 +154,11 @@ public sealed partial class DashboardViewModel : ObservableObject
         ];
         GraphRanges[1].IsSelected = true;
 
-        Watch(Hardware, nameof(HardwareFeature.Snapshot), () => { foreach (var t in Tiles) t.Update(Hardware.Snapshot); });
+        Watch(Hardware, nameof(HardwareFeature.Snapshot), () =>
+        {
+            foreach (var t in Tiles) t.Update(Hardware.Snapshot);
+            SyncVisibleTiles();
+        });
         Watch(Displays, nameof(DisplayFeature.OutputStates), SyncDisplays);
         Watch(Displays, nameof(DisplayFeature.MultipleMode), () => Sync(() => MultipleDisplays = Displays.MultipleMode));
         Watch(Audio, nameof(AudioFeature.SinkNames), SyncSinks);
@@ -204,6 +208,8 @@ public sealed partial class DashboardViewModel : ObservableObject
     public StreamingFeature Streaming { get; }
 
     public IReadOnlyList<SensorTile> Tiles { get; }
+    /// <summary>Visible sensor tiles in their original order, so grid panels never leave empty cells for hidden sensors.</summary>
+    public ObservableCollection<SensorTile> VisibleTiles { get; } = [];
     /// <summary>Tiles whose graph is open, in the order they were opened.</summary>
     public ObservableCollection<SensorTile> ExpandedTiles { get; } = [];
     public IReadOnlyList<ChoiceTile> GraphRanges { get; }
@@ -220,6 +226,8 @@ public sealed partial class DashboardViewModel : ObservableObject
     public string DeviceName => _settings.Current.Mqtt.DeviceName;
 
     public bool ShowLaptopFans => LaptopFans.IsRunning && LaptopFans.HasFans;
+    public bool HasDisplayTiles => DisplayTiles.Count > 0;
+    public bool HasSinkTiles => SinkTiles.Count > 0;
 
     public string ConnectionText => Bridge.InPowerTransition ? "Offline for sleep/shutdown" : Mqtt.StatusText;
 
@@ -283,6 +291,22 @@ public sealed partial class DashboardViewModel : ObservableObject
         foreach (var t in tiles) t.IsSelected = t == chosen;
     });
 
+    private void SyncVisibleTiles()
+    {
+        for (var i = 0; i < Tiles.Count; i++)
+        {
+            var tile = Tiles[i];
+            if (!tile.HasData || VisibleTiles.Contains(tile)) continue;
+            var insertAt = 0;
+            for (var j = 0; j < i; j++)
+                if (VisibleTiles.Contains(Tiles[j])) insertAt++;
+            VisibleTiles.Insert(insertAt, tile);
+        }
+    }
+
+    [RelayCommand]
+    private void ConfigureDisplays() => App.Current.ShowPage("displays");
+
     private void SyncDisplays()
     {
         var states = Displays.OutputStates;
@@ -294,15 +318,20 @@ public sealed partial class DashboardViewModel : ObservableObject
                 return Displays.SelectAsync(tile.Key);
             }),
             name => states.GetValueOrDefault(name));
+        OnPropertyChanged(nameof(HasDisplayTiles));
     }
 
-    private void SyncSinks() => SyncTiles(SinkTiles, Audio.SinkNames,
-        name => new ChoiceTile(name, name, Icons.ForAudio(name), tile =>
-        {
-            SelectOnly(SinkTiles, tile);
-            return Audio.SelectAsync(tile.Key);
-        }),
-        name => name == Audio.CurrentSink);
+    private void SyncSinks()
+    {
+        SyncTiles(SinkTiles, Audio.SinkNames,
+            name => new ChoiceTile(name, name, Icons.ForAudio(name), tile =>
+            {
+                SelectOnly(SinkTiles, tile);
+                return Audio.SelectAsync(tile.Key);
+            }),
+            name => name == Audio.CurrentSink);
+        OnPropertyChanged(nameof(HasSinkTiles));
+    }
 
     private void SyncProfiles() => SyncTiles(ProfileTiles, Power.ProfileNames,
         name => new ChoiceTile(name, name, ProfileIcon(name), tile =>
@@ -314,13 +343,29 @@ public sealed partial class DashboardViewModel : ObservableObject
 
     private string ProfileIcon(string name)
     {
-        var guid = _settings.Current.PowerProfiles.Profiles.FirstOrDefault(p => p.Name == name)?.Guid ?? name;
-        return PowerProfiles.Resolve(guid) switch
-        {
-            "performance" => "performance",
-            "power-saver" => "eco",
-            _ => "balanced",
-        };
+        var guid = _settings.Current.PowerProfiles.Profiles.FirstOrDefault(p => p.Name == name)?.Guid;
+        return ProfileIconFor(name, guid);
+    }
+
+    public static string ProfileIconFor(string name, string? guid)
+    {
+        var resolved = string.IsNullOrWhiteSpace(guid) ? "" : PowerProfiles.Resolve(guid);
+        if (resolved.Equals("performance", StringComparison.OrdinalIgnoreCase)
+            || resolved.StartsWith("ded574b5", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("perf", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("turbo", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("max", StringComparison.OrdinalIgnoreCase))
+            return "performance";
+
+        if (resolved.Equals("power-saver", StringComparison.OrdinalIgnoreCase)
+            || resolved.StartsWith("961cc777", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("eco", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("saver", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("quiet", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("silent", StringComparison.OrdinalIgnoreCase))
+            return "eco";
+
+        return "balanced";
     }
 
     private void SyncGpu() => SyncTiles(GpuTiles, Power.GpuPowerLevels,

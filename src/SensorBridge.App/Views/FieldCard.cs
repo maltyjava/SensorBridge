@@ -20,8 +20,9 @@ public sealed class FieldCard : Border
     public FieldCard()
     {
         Classes.Add("card");
-        Margin = new Thickness(0, 0, 0, 4);
+        Margin = new Thickness(0, 0, 0, 8);
         _description.Classes.Add("caption");
+        _description.Margin = new Thickness(0, 2, 0, 0);
         _label.Bind(TextBlock.TextProperty, new Binding("Label"));
         _description.Bind(TextBlock.TextProperty, new Binding("Description"));
         _description.Bind(IsVisibleProperty, new Binding("Description") { Converter = Avalonia.Data.Converters.StringConverters.IsNotNullOrEmpty });

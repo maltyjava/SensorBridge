@@ -20,6 +20,7 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(DashboardViewModel dashboard, FeaturesViewModel features, SettingsViewModel settings,
         SensorsViewModel sensors, LogsViewModel logs, AboutViewModel about)
     {
+        Dashboard = dashboard;
         SettingsPage = settings;
         Pages =
         [
@@ -33,6 +34,8 @@ public sealed partial class MainViewModel : ObservableObject
         Selected = Pages[0];
     }
 
+    public DashboardViewModel Dashboard { get; }
+    public string Version => $"v{AppInfo.Version}";
     public IReadOnlyList<NavItem> Pages { get; }
     public SettingsViewModel SettingsPage { get; }
 

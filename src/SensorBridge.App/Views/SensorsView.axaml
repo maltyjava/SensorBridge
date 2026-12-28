@@ -1,19 +1,19 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:SensorBridge.App.Views"
              x:Class="SensorBridge.App.Views.SensorsView">
-    <DockPanel Margin="32,24,32,20">
+    <DockPanel Margin="28,22,28,24">
         <StackPanel DockPanel.Dock="Top">
             <TextBlock Text="Sensors" Classes="title" Margin="0,0,0,4" />
-            <TextBlock Classes="caption" FontSize="13" Margin="0,0,0,16" Text="Every sensor found on this PC, with its minimum, average and maximum since SensorBridge started (or the last reset). Click a sensor for its graph; tick 'Publish' to add it to Home Assistant as its own entity." />
+            <TextBlock Classes="caption" FontSize="12.5" Margin="0,0,0,16" Text="Every sensor found on this PC, with its minimum, average and maximum since SensorBridge started (or the last reset). Click a sensor for its graph; tick 'Publish' to add it to Home Assistant as its own entity." />
             <DockPanel Margin="0,0,0,10">
-                <Button DockPanel.Dock="Right" Classes="flat" Command="{Binding ResetStatsCommand}" Margin="8,0,0,0" ToolTip.Tip="Start min, average and max again">
+                <Button DockPanel.Dock="Right" Classes="subtle" Command="{Binding ResetStatsCommand}" Margin="8,0,0,0" ToolTip.Tip="Start min, average and max again">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Path Classes="icon" Data="{Binding Source=reset, Converter={StaticResource Icon}}" />
+                        <Path Classes="icon" Width="14" Height="14" Data="{Binding Source=reset, Converter={StaticResource Icon}}" />
                         <TextBlock Text="Reset stats" FontSize="12" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <CheckBox DockPanel.Dock="Right" Content="Only published" IsChecked="{Binding OnlyPublished}" Margin="12,0,0,0" />
-                <TextBox PlaceholderText="Filter by name, device or type" Text="{Binding Filter}" />
+                <TextBox PlaceholderText="Filter by name, device or type…" Text="{Binding Filter}" />
             </DockPanel>
             <TextBlock Text="{Binding Status}" Classes="caption" Margin="0,0,0,8" />
             <Grid ColumnDefinitions="28,64,3*,3*,90,*,*,*,*" Margin="12,0,12,4">
@@ -41,10 +41,10 @@
                                 <TextBlock Grid.Column="2" Text="{Binding Hardware}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Grid.Column="3" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Grid.Column="4" Text="{Binding Type}" VerticalAlignment="Center" Classes="caption" />
-                                <TextBlock Grid.Column="5" Text="{Binding Value}" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                <TextBlock Grid.Column="6" Text="{Binding Min}" VerticalAlignment="Center" Classes="caption" />
-                                <TextBlock Grid.Column="7" Text="{Binding Average}" VerticalAlignment="Center" Classes="caption" />
-                                <TextBlock Grid.Column="8" Text="{Binding Max}" VerticalAlignment="Center" Classes="caption" />
+                                <TextBlock Grid.Column="5" Text="{Binding Value}" VerticalAlignment="Center" FontWeight="SemiBold" FontFeatures="tnum" />
+                                <TextBlock Grid.Column="6" Text="{Binding Min}" VerticalAlignment="Center" Classes="caption" FontFeatures="tnum" />
+                                <TextBlock Grid.Column="7" Text="{Binding Average}" VerticalAlignment="Center" Classes="caption" FontFeatures="tnum" />
+                                <TextBlock Grid.Column="8" Text="{Binding Max}" VerticalAlignment="Center" Classes="caption" FontFeatures="tnum" />
                             </Grid>
                             <views:LineGraph IsVisible="{Binding IsExpanded}" Height="140" Margin="28,6,8,10" ShowAxes="True" Window="0:15:0"
                                              History="{Binding History}" Revision="{Binding Revision}" Stroke="{Binding Accent}" FixedMax="{Binding FixedMax}" Unit="{Binding Unit}" />

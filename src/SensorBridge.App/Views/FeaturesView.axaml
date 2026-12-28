@@ -1,24 +1,28 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="SensorBridge.App.Views.FeaturesView">
     <ScrollViewer>
-        <StackPanel Margin="28,20,28,28">
-            <TextBlock Text="Features" Classes="title" />
-            <TextBlock Classes="caption" Margin="0,-8,0,16" Text="Turn features on or off. A disabled feature removes its entities from Home Assistant." />
+        <StackPanel Margin="28,22,28,32">
+            <TextBlock Text="Features" Classes="title" Margin="0,0,0,4" />
+            <TextBlock Classes="caption" Margin="0,0,0,18" Text="Turn features on or off. Disabling a feature removes its entities from Home Assistant." />
             <ItemsControl ItemsSource="{Binding Items}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Classes="card" Margin="0,0,0,8">
+                        <Border Classes="card" Margin="0,0,0,10">
                             <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <TextBlock Text="{Binding Feature.DisplayName}" FontSize="15" FontWeight="SemiBold" />
-                                        <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{Binding Feature.State, Converter={StaticResource StateToBrush}}" />
-                                        <TextBlock Text="{Binding StateText}" Classes="caption" VerticalAlignment="Center" />
+                                <StackPanel Spacing="4">
+                                    <StackPanel Orientation="Horizontal" Spacing="9">
+                                        <TextBlock Text="{Binding Feature.DisplayName}" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Border Classes="tag" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{Binding Feature.State, Converter={StaticResource StateToBrush}}" />
+                                                <TextBlock Text="{Binding StateText}" Classes="badgeText" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
-                                    <TextBlock Text="{Binding Feature.Description}" Classes="caption" Margin="0,4,0,0" />
-                                    <TextBlock Text="{Binding Entities, StringFormat='Home Assistant: {0}'}" Classes="caption" Margin="0,6,0,0" />
+                                    <TextBlock Text="{Binding Feature.Description}" Classes="caption" />
+                                    <TextBlock Text="{Binding Entities, StringFormat='Home Assistant: {0}'}" Classes="caption" FontSize="11.5" Opacity="0.85" Margin="0,2,0,0" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0" Spacing="12">
-                                    <Button Content="Settings" Command="{Binding ConfigureCommand}" />
+                                    <Button Classes="subtle" Content="Settings" Command="{Binding ConfigureCommand}" FontSize="12.5" />
                                     <ToggleSwitch IsChecked="{Binding IsEnabled}" />
                                 </StackPanel>
                             </Grid>
