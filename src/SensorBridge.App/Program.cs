@@ -12,6 +12,7 @@ namespace SensorBridge.App;
 /// </summary>
 public sealed record StartupOptions(string? DataDirectory, bool Minimized, bool HandOff, bool FromAutostart, bool EnableAutostart = false)
 {
+    public const string MinimizedFlag = "--minimized";
     public const string FromAutostartFlag = "--from-task";
     public const string HandOffFlag = "--hand-off";
     public const string EnableAutostartFlag = "--enable-autostart";
@@ -23,7 +24,7 @@ public sealed record StartupOptions(string? DataDirectory, bool Minimized, bool 
         for (var i = 0; i < args.Length - 1; i++)
             if (args[i].Equals("--data-dir", StringComparison.OrdinalIgnoreCase)) dataDir = args[i + 1];
         bool Has(string flag) => args.Any(a => a.Equals(flag, StringComparison.OrdinalIgnoreCase));
-        return new StartupOptions(dataDir, Has("--minimized"), Has(HandOffFlag) || Has(NoElevateFlag), Has(FromAutostartFlag), Has(EnableAutostartFlag));
+        return new StartupOptions(dataDir, Has(MinimizedFlag), Has(HandOffFlag) || Has(NoElevateFlag), Has(FromAutostartFlag), Has(EnableAutostartFlag));
     }
 }
 

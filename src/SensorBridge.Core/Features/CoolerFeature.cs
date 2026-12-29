@@ -31,6 +31,9 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     private readonly Queue<double> _standbyTemperatures = new();
     private int _missingTemperatureTicks;
     private volatile bool _shuttingDown;
+    private volatile bool _suspending;
+    private CoolerSnapshot? _pendingStartupRestore;
+    private DateTime _pendingStartupUntil;
     private CancellationTokenSource? _shutdownCts;
 
     public override string Id => "cooler";
@@ -58,6 +61,8 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         _device = new CoolerDevice(vid, pid, Log);
         _lease = monitor.Acquire();
         _shuttingDown = false;
+        _suspending = false;
+        _pendingStartupRestore = null;
         _shutdownCts?.Dispose();
         _shutdownCts = new CancellationTokenSource();
         Context.Power.Suspending += OnSuspending;
@@ -81,6 +86,8 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         Context.Power.KeepRunningInStandby(false);
         _standbySeen = null;
         _beforeStandby = null;
+        _suspending = false;
+        _pendingStartupRestore = null;
         _lease?.Dispose();
         _lease = null;
         _device?.Dispose();
@@ -113,8 +120,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         }
         Preset = Manual;
         _lastManualSpeed = Math.Clamp(percent, 1, 100);
-        await WriteSpeedAsync(_lastManualSpeed, waitForDevice: true);
-        Remember();
+        if (await WriteSpeedAsync(_lastManualSpeed, waitForDevice: true, verifyOn: !IsOn)) Remember();
         PublishState(immediate: true);
     });
 
@@ -126,7 +132,12 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
 
     private CoolerSnapshot Snapshot() => new(IsOn, Preset, _lastManualSpeed);
 
-    private void MarkCommand() => _lastCommandAt = DateTime.UtcNow;
+    private void MarkCommand()
+    {
+        _lastCommandAt = DateTime.UtcNow;
+        _pendingStartupRestore = null;
+        _suspending = false;
+    }
 
     /// <summary>Remembers the state before an OFF, in case the OFF is part of going to sleep.</summary>
     private void MarkOff()
@@ -141,21 +152,21 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         if (preset.Equals(Manual, StringComparison.OrdinalIgnoreCase))
         {
             Preset = Manual;
+            Remember();
+            PublishState(immediate: true);
+            return;
         }
-        else if (Curve(preset) is { } curve)
+        if (Curve(preset) is { } curve)
         {
             Preset = Settings.Curves.First(c => c.Name.Equals(preset, StringComparison.OrdinalIgnoreCase)).Name;
             _temperatures.Clear();
             var temp = ReadTemperature();
-            await WriteSpeedAsync(Math.Max(1, curve.Evaluate(temp ?? curve.Points[0].Temperature, Settings.InterpolateCurve)), waitForDevice: true);
-        }
-        else
-        {
-            Log.LogWarning("Unknown cooler preset {Preset}", preset);
+            var speed = Math.Max(1, curve.Evaluate(temp ?? curve.Points[0].Temperature, Settings.InterpolateCurve));
+            if (await WriteSpeedAsync(speed, waitForDevice: true, verifyOn: !IsOn)) Remember();
+            PublishState(immediate: true);
             return;
         }
-        Remember();
-        PublishState(immediate: true);
+        Log.LogWarning("Unknown cooler preset {Preset}", preset);
     }
 
     private async Task TurnOnAsync()
@@ -165,8 +176,8 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
             await ApplyPresetAsync(Preset);
             return;
         }
-        await WriteSpeedAsync(_lastManualSpeed > 0 ? _lastManualSpeed : Settings.DefaultManualSpeed, waitForDevice: true);
-        Remember();
+        if (await WriteSpeedAsync(_lastManualSpeed > 0 ? _lastManualSpeed : Settings.DefaultManualSpeed, waitForDevice: true, verifyOn: true))
+            Remember();
         PublishState(immediate: true);
     }
 
@@ -188,48 +199,75 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
 
     /// <summary>
     /// ON followed by the speed, as the firmware expects. Repeated ON is harmless. Commands wait up to
-    /// 10 seconds for the cooler (it disappears briefly while USB reconnects after sleep); the curve loop doesn't.
+    /// 10 seconds for the cooler (it disappears briefly while USB reconnects after boot or sleep) and verify
+    /// that the device actually reports ON so a dropped USB report isn't mistaken for a physical button press.
     /// </summary>
-    private async Task WriteSpeedAsync(int percent, bool waitForDevice = false)
+    private async Task<bool> WriteSpeedAsync(int percent, bool waitForDevice = false, bool verifyOn = false)
     {
         if (percent <= 0)
         {
             await TurnOffAsync();
-            return;
+            return true;
         }
+        if (_device is null || _shuttingDown) return false;
         var ct = _shutdownCts?.Token ?? CancellationToken.None;
         var attempts = waitForDevice ? 10 : 1;
-        for (var attempt = 1; attempt <= attempts; attempt++)
+        var device = _device;
+        var ok = false;
+        try
         {
-            if (_shuttingDown || ct.IsCancellationRequested) return;
-            if (_device is not null && _device.Send(LlanoProtocol.On))
-            {
-                try { await Task.Delay(50, ct); } catch (OperationCanceledException) { return; }
-                _device.Send(LlanoProtocol.Speed(percent));
-                IsConnected = true;
-                IsOn = true;
-                Speed = percent;
-                _lastNonZeroSpeed = percent;
-                if (attempt > 1) Log.LogInformation("Cooler reachable again; set {Speed}%", percent);
-                return;
-            }
-            if (attempt == 1 && attempts > 1) Log.LogInformation("Cooler not reachable yet; retrying for up to {Seconds} seconds", attempts);
-            if (attempt < attempts)
-            {
-                try { await Task.Delay(1000, ct); } catch (OperationCanceledException) { return; }
-            }
+            ok = await CoolerOn.EnsureAsync(
+                () => !_shuttingDown && device.Send(LlanoProtocol.On),
+                () => !_shuttingDown && device.Send(LlanoProtocol.Speed(percent)),
+                device.Poll,
+                Task.Delay,
+                attempts,
+                verifyOn || !IsOn,
+                ct);
         }
-        Log.LogWarning("Cooler not reachable; could not set {Speed}%", percent);
-        IsConnected = false;
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        if (ok)
+        {
+            IsConnected = true;
+            IsOn = true;
+            Speed = percent;
+            _lastNonZeroSpeed = percent;
+            return true;
+        }
+
+        if (!_shuttingDown && !ct.IsCancellationRequested)
+        {
+            Log.LogWarning("Cooler did not confirm ON at {Speed}%", percent);
+            IsConnected = device.Poll() is not null;
+        }
+        return false;
     }
 
     // ── Background loop ───────────────────────────────────────────────────────
 
     private async Task TickAsync()
     {
-        if (_shuttingDown) return; // the cooler is off now, but has to be remembered as it was
+        if (_shuttingDown || _suspending) return; // the cooler is off now, but has to be remembered as it was
         var status = _device?.Poll();
         IsConnected = status is not null;
+        if (_pendingStartupRestore is { } pending)
+        {
+            if (DateTime.UtcNow > _pendingStartupUntil)
+            {
+                _pendingStartupRestore = null;
+            }
+            else if (status is not null)
+            {
+                _pendingStartupRestore = null;
+                Log.LogInformation("Cooler connected after startup; restoring {Preset}", pending.Preset);
+                await RestoreAsync(pending);
+                return;
+            }
+        }
         if (status is { } s)
         {
             if (IsOn && !s.IsOn)
@@ -318,20 +356,32 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
             Log.LogInformation("The cooler was {State} before SensorBridge started", device.IsOn ? "on" : "off");
         }
 
+        CoolerSnapshot? wantedOn = null;
         switch (s.StartupBehavior)
         {
             case CoolerStartup.RestoreLast when memory.HasValue:
                 Preset = memory.Preset;
                 _lastManualSpeed = Math.Max(1, memory.ManualSpeed);
-                if (memory.IsOn) await TurnOnAsync();
+                if (memory.IsOn)
+                {
+                    wantedOn = new(true, memory.Preset, _lastManualSpeed);
+                    await TurnOnAsync();
+                }
                 else if (IsOn) await TurnOffAsync();
                 break;
             case CoolerStartup.TurnOff:
                 if (IsOn) await TurnOffAsync();
                 break;
             case CoolerStartup.StartPreset:
+                wantedOn = new(true, s.StartupPreset, _lastManualSpeed);
                 await ApplyPresetAsync(s.StartupPreset);
                 break;
+        }
+        if (wantedOn is { } target && !IsOn)
+        {
+            _pendingStartupRestore = target;
+            _pendingStartupUntil = DateTime.UtcNow.AddMinutes(2);
+            Log.LogWarning("Cooler did not turn on at startup; will retry if it connects within 2 minutes");
         }
         Log.LogInformation("Cooler ready: {State}, preset {Preset}, {Speed}%", IsOn ? "on" : "off", Preset, Speed);
         PublishState(immediate: true);
@@ -344,6 +394,19 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     private void OnShuttingDown()
     {
         if (!Settings.TurnOffOnShutdown || _device is null) return;
+        // If an automation turned the cooler off right before shutdown, remember it as on for the next boot.
+        var beforeShutdown = SleepRestore.StateBeforeSleep(Snapshot(), _beforeLastOff, _lastOffAt, DateTime.UtcNow);
+        if (beforeShutdown.IsOn && !IsOn)
+        {
+            Log.LogInformation("Cooler was turned off just before shutdown; keeping {Preset} remembered for next boot", beforeShutdown.Preset);
+            Context.Runtime.Update(r =>
+            {
+                r.Cooler.HasValue = true;
+                r.Cooler.IsOn = true;
+                r.Cooler.Preset = beforeShutdown.Preset;
+                r.Cooler.ManualSpeed = beforeShutdown.ManualSpeed;
+            });
+        }
         Log.LogInformation("Turning the cooler off because the PC is shutting down");
         _shuttingDown = true; // from here on nothing turns it back on
         try { _shutdownCts?.Cancel(); } catch (ObjectDisposedException) { }
@@ -476,6 +539,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
     /// <summary>A sleep script switched the cooler off, but the PC stayed awake: it still needs cooling.</summary>
     private void OnSleepFailed(DateTime requestedAt) => _ = RunSilentlyAsync(async () =>
     {
+        _suspending = false;
         if (IsOn || !SleepRestore.ShouldRestore(Settings.ResumeBehavior != CoolerResume.KeepDeviceState, requestedAt, _lastCommandAt)) return;
         if (SleepRestore.StateBeforeSleep(Snapshot(), _beforeLastOff, _lastOffAt, requestedAt) is not { IsOn: true } before) return;
         Log.LogInformation("Turning the cooler back on because the PC did not go to sleep");
@@ -491,6 +555,7 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
 
     private void OnSuspending()
     {
+        _suspending = true;
         // Standby can turn into hibernation; what counts then is the state from before standby.
         var now = _beforeStandby ?? Snapshot();
         _beforeStandby = null;
@@ -500,6 +565,8 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         if (Settings.TurnOffOnSleep && IsOn)
         {
             if (_device?.Poll() is not { IsOn: false }) _device?.Send(LlanoProtocol.Off);
+            IsOn = false;
+            Speed = 0;
         }
         _device?.Reset();
     }
@@ -509,45 +576,54 @@ public sealed partial class CoolerFeature(FeatureContext context, HardwareMonito
         _resumedAt = DateTime.UtcNow;
         _ = Task.Run(async () =>
         {
-            // USB re-enumerates after sleep; wait up to 20 seconds for the cooler to answer.
-            _device?.Reset();
-            CoolerStatus? status = null;
-            for (var i = 0; i < 20 && status is null && !Stopping.IsCancellationRequested; i++)
+            try
             {
-                await Task.Delay(TimeSpan.FromSeconds(1));
-                status = _device?.Poll();
+                // USB re-enumerates after sleep; wait up to 20 seconds for the cooler to answer.
+                _device?.Reset();
+                CoolerStatus? status = null;
+                for (var i = 0; i < 20 && status is null && !Stopping.IsCancellationRequested; i++)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+                    status = _device?.Poll();
+                }
+
+                await RunCommandAsync("Cooler resume", async () =>
+                {
+                    status = _device?.Poll() ?? status;
+                    IsConnected = status is not null;
+                    if (status is { } s)
+                    {
+                        IsOn = s.IsOn;
+                        Speed = s.IsOn ? s.Speed : 0;
+                    }
+
+                    var behavior = Settings.ResumeBehavior;
+                    var before = _beforeSleep;
+                    _beforeSleep = null;
+                    if (!SleepRestore.ShouldRestore(behavior != CoolerResume.KeepDeviceState, _resumedAt, _lastCommandAt))
+                    {
+                        if (behavior != CoolerResume.KeepDeviceState) Log.LogInformation("Cooler: not applying the after-wake setting because a newer command arrived after waking");
+                    }
+                    else if (behavior == CoolerResume.StartPreset)
+                    {
+                        await ApplyPresetAsync(Settings.StartupPreset);
+                    }
+                    else if (before is { } saved)
+                    {
+                        Preset = saved.Preset;
+                        _lastManualSpeed = saved.ManualSpeed;
+                        if (saved.IsOn) await TurnOnAsync();
+                        else if (IsOn) await TurnOffAsync();
+                    }
+                    Log.LogInformation("Cooler after resume: {State}, preset {Preset}{Connected}", IsOn ? "on" : "off", Preset,
+                        IsConnected ? "" : " (cooler not connected)");
+                    PublishState(immediate: true);
+                });
             }
-
-            await RunCommandAsync("Cooler resume", async () =>
+            finally
             {
-                status = _device?.Poll() ?? status;
-                IsConnected = status is not null;
-                if (status is { } s)
-                {
-                    IsOn = s.IsOn;
-                    Speed = s.IsOn ? s.Speed : 0;
-                }
-
-                var behavior = Settings.ResumeBehavior;
-                if (!SleepRestore.ShouldRestore(behavior != CoolerResume.KeepDeviceState, _resumedAt, _lastCommandAt))
-                {
-                    if (behavior != CoolerResume.KeepDeviceState) Log.LogInformation("Cooler: not applying the after-wake setting because a newer command arrived after waking");
-                }
-                else if (behavior == CoolerResume.StartPreset)
-                {
-                    await ApplyPresetAsync(Settings.StartupPreset);
-                }
-                else if (_beforeSleep is { } before)
-                {
-                    Preset = before.Preset;
-                    _lastManualSpeed = before.ManualSpeed;
-                    if (before.IsOn) await TurnOnAsync();
-                    else if (IsOn) await TurnOffAsync();
-                }
-                Log.LogInformation("Cooler after resume: {State}, preset {Preset}{Connected}", IsOn ? "on" : "off", Preset,
-                    IsConnected ? "" : " (cooler not connected)");
-                PublishState(immediate: true);
-            });
+                _suspending = false;
+            }
         });
     }
 

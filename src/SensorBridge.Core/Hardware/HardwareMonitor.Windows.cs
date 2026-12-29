@@ -39,7 +39,7 @@ public sealed partial class HardwareMonitor
         return new ComputerSource(computer, _ => [], () =>
         {
             lock (LibraryState) computer.Close();
-        });
+        }, RequestReopen, _log);
     }
 
     /// <summary>
@@ -57,7 +57,7 @@ public sealed partial class HardwareMonitor
         }
         computer.IsStorageEnabled = _settings.Current.Hardware.Storage;
         LogOpened(computer);
-        return new ComputerSource(computer, DriveSpaces, () => computer.IsStorageEnabled = false);
+        return new ComputerSource(computer, DriveSpaces, () => computer.IsStorageEnabled = false, () => { }, _log);
     }
 
     private void LogOpened(Computer computer) =>
@@ -112,10 +112,13 @@ public sealed partial class HardwareMonitor
     private sealed class ComputerSource(
         Computer computer,
         Func<IReadOnlyList<(string Id, string Name)>, IReadOnlyList<LegacySensorMapper.DriveSpace>> driveSpaces,
-        Action close) : ISensorSource
+        Action close,
+        Action requestReopen,
+        ILogger log) : ISensorSource
     {
         private readonly UpdateVisitor _visitor = new();
         private readonly DgpuPolling _dgpu = new();
+        private bool _nvidiaWasUnavailable;
 
         public int DeviceCount => computer.Hardware.Count;
 
@@ -123,10 +126,38 @@ public sealed partial class HardwareMonitor
         {
             // Reading an NVIDIA GPU through its driver wakes it, and frequent reads keep an idle one awake
             // (see DgpuPolling), so a laptop's GPU is left alone while Windows has it powered down.
+            // If the NVIDIA driver is stopped/updating/resetting (Unavailable), skip it completely and reopen
+            // LibreHardwareMonitor once it comes back so we never call into stale NVML handles.
             var hasNvidia = computer.Hardware.Any(h => h.HardwareType == HardwareType.GpuNvidia);
             var now = DateTime.UtcNow;
-            var asleep = hasNvidia && _dgpu.CountsAsAsleep(DgpuPower.NvidiaAsleep(), now);
-            var readNvidia = _dgpu.ShouldRead(asleep, now);
+            var nvidiaState = hasNvidia ? DgpuPower.QueryState() : NvidiaDeviceState.Awake;
+            bool asleep;
+            bool readNvidia;
+            if (hasNvidia && nvidiaState == NvidiaDeviceState.Unavailable)
+            {
+                if (!_nvidiaWasUnavailable)
+                    log.LogWarning("NVIDIA GPU driver is unavailable (e.g. updating or resetting); pausing GPU reads until it returns");
+                _nvidiaWasUnavailable = true;
+                asleep = true;
+                readNvidia = false;
+            }
+            else
+            {
+                if (_nvidiaWasUnavailable)
+                {
+                    _nvidiaWasUnavailable = false;
+                    log.LogInformation("NVIDIA GPU driver is back; reopening hardware monitor");
+                    requestReopen();
+                    asleep = true;
+                    readNvidia = false;
+                }
+                else
+                {
+                    asleep = hasNvidia && _dgpu.CountsAsAsleep(nvidiaState == NvidiaDeviceState.Asleep, now);
+                    readNvidia = _dgpu.ShouldRead(asleep, now);
+                }
+            }
+
             _visitor.SkipNvidia = !readNvidia;
             computer.Accept(_visitor);
             if (hasNvidia && readNvidia)

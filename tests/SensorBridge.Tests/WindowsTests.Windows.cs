@@ -245,4 +245,11 @@ public class KeepAwakeWindowsTests
         keepAwake.Set(false, keepScreenOn: false);
         Assert.False(keepAwake.IsActive);
     }
+
+    [Fact]
+    public void Dgpu_state_query_completes_without_throwing()
+    {
+        var state = SensorBridge.Core.Hardware.DgpuPower.QueryState();
+        Assert.True(Enum.IsDefined(state));
+    }
 }

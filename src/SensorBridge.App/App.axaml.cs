@@ -57,6 +57,7 @@ public partial class App : Application
         _services = ConfigureServices();
         _log = _services.GetRequiredService<ILogger<App>>();
 #if WINDOWS
+        Native.RegisterForCrashRestart(StartupOptions.MinimizedFlag);
         _log.LogInformation("SensorBridge {Version} starting (elevated: {Elevated}, data: {Data})", AppInfo.Version, Native.IsElevated, AppPaths.DataDirectory);
         // Read before the hardware monitor opens: LibreHardwareMonitor only picks up PawnIO at startup.
         if (PawnIo.Status != PawnIoStatus.Ready)

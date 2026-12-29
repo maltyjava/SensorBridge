@@ -221,4 +221,18 @@ public static class Native
     public static Guid? GetPowerOverlay() => PowerGetEffectiveOverlayScheme(out var g) == 0 ? g : null;
 
     public static bool SetPowerOverlay(Guid overlay) => PowerSetActiveOverlayScheme(ref overlay) == 0;
+
+    // ── Crash recovery (Windows Error Reporting) ──────────────────────────────
+
+    private const uint RestartNoReboot = 8;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegisterApplicationRestart(string commandLine, uint flags);
+
+    /// <summary>Asks Windows to relaunch SensorBridge minimized if an uncatchable native driver crash kills it.</summary>
+    public static void RegisterForCrashRestart(string args)
+    {
+        try { _ = RegisterApplicationRestart(args, RestartNoReboot); }
+        catch { /* best effort */ }
+    }
 }

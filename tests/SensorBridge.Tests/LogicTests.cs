@@ -1144,3 +1144,79 @@ public class MqttNotificationGuardTests
         Assert.False(g.ShouldNotify(SensorBridge.Core.Mqtt.MqttConnectionState.Error, T0.AddHours(1).AddMinutes(5)));
     }
 }
+
+public class CoolerOnTests
+{
+    private static readonly CoolerStatus On = new(true, 30);
+    private static readonly CoolerStatus Off = new(false, 0);
+    private static readonly Func<TimeSpan, CancellationToken, Task> NoDelay = (_, _) => Task.CompletedTask;
+
+    [Fact]
+    public async Task Retries_when_cooler_ignores_first_on_report()
+    {
+        int onSent = 0, speedSent = 0, polls = 0;
+        var ok = await CoolerOn.EnsureAsync(
+            () => { onSent++; return true; },
+            () => { speedSent++; return true; },
+            () => ++polls <= 3 ? Off : On,
+            NoDelay,
+            attempts: 3,
+            verifyOn: true,
+            CancellationToken.None);
+
+        Assert.True(ok);
+        Assert.Equal(2, onSent);
+        Assert.Equal(2, speedSent);
+    }
+
+    [Fact]
+    public async Task Fails_when_cooler_never_confirms_on()
+    {
+        var onSent = 0;
+        var ok = await CoolerOn.EnsureAsync(
+            () => { onSent++; return true; },
+            () => true,
+            () => Off,
+            NoDelay,
+            attempts: 2,
+            verifyOn: true,
+            CancellationToken.None);
+
+        Assert.False(ok);
+        Assert.Equal(2, onSent);
+    }
+
+    [Fact]
+    public async Task Retries_when_speed_send_fails_then_succeeds()
+    {
+        var speedCalls = 0;
+        var ok = await CoolerOn.EnsureAsync(
+            () => true,
+            () => ++speedCalls >= 2,
+            () => On,
+            NoDelay,
+            attempts: 3,
+            verifyOn: true,
+            CancellationToken.None);
+
+        Assert.True(ok);
+        Assert.Equal(2, speedCalls);
+    }
+
+    [Fact]
+    public async Task Steady_state_speed_change_skips_poll_verification()
+    {
+        var polled = 0;
+        var ok = await CoolerOn.EnsureAsync(
+            () => true,
+            () => true,
+            () => { polled++; return On; },
+            NoDelay,
+            attempts: 1,
+            verifyOn: false,
+            CancellationToken.None);
+
+        Assert.True(ok);
+        Assert.Equal(0, polled);
+    }
+}
